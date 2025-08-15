@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trex-notation"
+version = "0.1.0"
+description = "T-REX — Trans-pair RElations eXpression for coordination topology"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [{name="Ilia Kevlishvili", email="ilia_kevlishvili@baylor.edu"}]
+dependencies = ["typer>=0.12","pydantic>=2","ruamel.yaml","networkx"]
+
+[project.scripts]
+trex = "trex.cli:app"
+
+[tool.black]
+line-length = 88
+target-version = ["py311"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E402"]                 # keep if you have local imports to avoid cycles
+
+[tool.ruff.lint.per-file-ignores]
+"trex/__init__.py" = ["F401"]
+"tests/**" = ["E402", "F401"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+skip-magic-trailing-comma = false
+

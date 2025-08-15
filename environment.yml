@@ -1,0 +1,16 @@
+name: trex
+channels: [conda-forge]
+dependencies:
+  - python=3.11
+  - rdkit
+  - openbabel
+  - pip
+  - pip:
+      - typer>=0.12
+      - pydantic>=2
+      - ruamel.yaml
+      - networkx
+      - pytest
+      - black
+      - ruff
+
