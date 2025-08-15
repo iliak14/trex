@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from rdkit import Chem
-from rdkit.Chem.inchi import MolToInchiKey
+from rdkit.Chem import rdMolDescriptors as rdMD
+from rdkit.Chem.MolStandardize import rdMolStandardize as rdMS
 from rdkit.Chem.rdchem import Mol
 
 from .canon import canonicalize_min
@@ -241,84 +242,83 @@ def _remove_atom_and_get_fragmaps(mol: Mol, remove_idx: int):
 
 
 def _build_registry_index(reg: Registry):
-    by_inchi, by_smiles, by_graph = {}, {}, {}
+    by_graph: dict[str, str] = {}
     for tok, lig in reg.ligands.items():
-        if lig.inchi_key:
-            for ikv in _toggle_inchikey_suffixes(lig.inchi_key):
-                by_inchi[ikv] = tok
+        cands = []
         if lig.smiles:
-            m = Chem.MolFromSmiles(lig.smiles)
-            if m:
-                can = Chem.MolToSmiles(m, canonical=True)
-                for k in _normalize_smiles_keys(can):
-                    by_smiles[k] = tok
-                try:
-                    by_graph[hash_mol(m, include_hs=True, charge_agnostic=True)] = tok
-                except Exception:
-                    pass
+            cands.append(lig.smiles)
         for alias in getattr(lig, "aliases", []) or []:
-            m = Chem.MolFromSmiles(alias)
-            if m:
-                can = Chem.MolToSmiles(m, canonical=True)
-                for k in _normalize_smiles_keys(can):
-                    by_smiles[k] = tok
-                try:
-                    by_graph[hash_mol(m, include_hs=True, charge_agnostic=True)] = tok
-                except Exception:
-                    pass
-    return by_inchi, by_smiles, by_graph
+            cands.append(alias)
+        for smi in cands:
+            m = Chem.MolFromSmiles(smi)
+            if not m:
+                continue
+            try:
+                h = hash_mol(m, include_hs=True, charge_agnostic=True)
+                by_graph[h] = tok
+            except Exception:
+                pass
+    return by_graph
 
 
-def _tokenize_fragments(frags, reg, by_inchi, by_smiles, by_graph):
-    tokens = []
+def _frag_charge(m: Chem.Mol) -> int:
+    return sum(a.GetFormalCharge() for a in m.GetAtoms())
+
+
+def _empirical_formula(m: Chem.Mol) -> str:
+    mm = Chem.AddHs(Chem.Mol(m), explicitOnly=False, addCoords=False)
+    f = rdMD.CalcMolFormula(mm, False, True)  # portable signature
+    return f.strip()
+
+
+def _tokenize_fragments(
+    frags: list[Chem.Mol],
+    reg: Registry,
+    by_graph: dict[str, str],
+) -> tuple[list[str], list[str]]:
+    tokens: list[str] = []
+    hashes: list[str] = []
+    try:
+        uncharger = rdMS.Uncharger()
+    except Exception:
+        uncharger = None
+
     for frag in frags:
+        q = _frag_charge(frag)
+        # Only build an uncharged candidate for cationic fragments (q > 0)
+        candidates: list[Chem.Mol] = [frag]
+        if q > 0 and uncharger is not None:
+            try:
+                candidates.append(uncharger.uncharge(Chem.Mol(frag)))
+            except Exception:
+                pass
+
         tok = None
-        # IK first (toggle suffix N/M/P/Q)
-        try:
-            ik = MolToInchiKey(frag)
-            a, b, c = ik.split("-")
-            for sfx in (c, "N", "M", "P", "Q"):
-                key = f"{a}-{b}-{sfx}"
-                if key in by_inchi:
-                    tok = by_inchi[key]
-                    break
-        except Exception:
-            pass
-        # SMILES next (normalize)
+        chosen_hash = None
+
+        # 1) identity by WL hash (include Hs, ignore formal charge)
+        for cm in candidates:
+            try:
+                h = hash_mol(cm, include_hs=True, charge_agnostic=True)
+            except Exception:
+                continue
+            if h in by_graph:
+                tok = by_graph[h]
+                chosen_hash = h
+                break
+
+        # 2) fallback: readable formula
         if tok is None:
-            cands = []
-            try:
-                cands.append(Chem.MolToSmiles(frag, canonical=True))
-            except Exception:
-                pass
-            try:
-                cands.append(Chem.MolToSmiles(Chem.RemoveHs(frag), canonical=True))
-            except Exception:
-                pass
-            for can in cands:
-                for k in _normalize_smiles_keys(can):
-                    if k in by_smiles:
-                        tok = by_smiles[k]
-                        break
-                if tok:
-                    break
-            if tok is None and cands and cands[0] in ("Cl", "Br", "I", "F"):
-                tok = cands[0].lower()
-        # Graph hash last (include Hs, ignore charge)
-        if tok is None:
-            try:
-                h = hash_mol(frag, include_hs=True, charge_agnostic=True)
-                tok = by_graph.get(h)
-            except Exception:
-                pass
-        if tok is None:
-            try:
-                can = Chem.MolToSmiles(frag, canonical=True)
-            except Exception:
-                can = "<smiles-error>"
-            raise ValueError(f"Unknown ligand fragment: {can}. Add to registry.")
+            # For cations, show neutral formula (e.g., NH3);
+            # for others keep original (Cl, CN, acac-)
+            fm = candidates[-1] if q > 0 and len(candidates) > 1 else frag
+            tok = _empirical_formula(fm)
+            chosen_hash = hash_mol(frag, include_hs=True, charge_agnostic=True)
+
         tokens.append(tok)
-    return tokens
+        hashes.append(chosen_hash)
+
+    return tokens, hashes
 
 
 # ---------------- public API ----------------
@@ -373,15 +373,22 @@ def convert_mol2_to_trex_min(
             raise RuntimeError("Internal error: neighbor vanished after metal removal.")
         site_to_frag[a_old] = atom_to_frag[a_new]
 
-    # 4) registry tokenization
+    # 3.5) choose a stable provisional ligand order = sorted unique fragment ids
+    frag_order = sorted(set(site_to_frag.values()))
+    if not frag_order:
+        raise ValueError("No ligand fragments found after metal removal.")
+
+    # 4) registry tokenization (hash-first), returns (display tokens, graph hashes)
     reg = Registry.resolve(registry_path)
-    by_inchi, by_smiles, by_graph = _build_registry_index(reg)
-    # Deterministic pre-canon order: by fragment id
-    frag_order = sorted(range(len(frags_as_mols)))
-    frag_tokens = _tokenize_fragments(
-        [frags_as_mols[i] for i in frag_order], reg, by_inchi, by_smiles, by_graph
+    by_graph = _build_registry_index(reg)
+
+    frag_tokens, frag_hashes = _tokenize_fragments(
+        [frags_as_mols[i] for i in frag_order],
+        reg,
+        by_graph,
     )
-    # fragment id -> ligand index (1-based)
+
+    # fragment id -> ligand index (1-based) using the chosen order
     fragid_to_ligidx: dict[int, int] = {fid: i + 1 for i, fid in enumerate(frag_order)}
 
     # 5) angle-based trans pairing
@@ -411,6 +418,7 @@ def convert_mol2_to_trex_min(
         pairs=sorted(set(pairs_lig)),
         singles=sorted(singles_lig),
         G=G,
+        lig_hashes=frag_hashes,  # << carry hashes internally
     )
 
     # 7) canonicalize
