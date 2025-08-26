@@ -4,9 +4,9 @@ import re
 from .model import TrexMin
 
 # ---- regexes ----
-_HEAD = re.compile(r"^([A-Z][a-z]?)\{([+-]?\d+)(?:,S=(\d+))?\}$")
-_LBLK = re.compile(r"^L=\[\s*(.*?)\s*\]$")
-_MAP = re.compile(r"^MAP:\{\s*(.*?)\s*\}$")
+_HEAD = re.compile(r"^([A-Z][a-z]?)\{([+-]?\d+)(?:,S=(\d+))?\}$")  # obtain the metal block
+_LBLK = re.compile(r"^L=\[\s*(.*?)\s*\]$")  # obtain the ligand block
+_MAP = re.compile(r"^MAP:\{\s*(.*?)\s*\}$")  # obtain the pair block
 
 
 def parse_trex_min(s: str) -> TrexMin:
