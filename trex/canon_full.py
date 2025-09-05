@@ -229,7 +229,7 @@ def canonicalize_full(t: TrexFull) -> TrexFull:
       5) Geometry validation: only keep/emit 'O' when CN==6; else omit G.
     """
     # collect sites from the input (which indices to remap)
-    sites_by_lig_input = _collect_sites_by_lig(t.pairs, t.singles)
+    # sites_by_lig_input = _collect_sites_by_lig(t.pairs, t.singles)
 
     # per-ligand canonicalization + within-ligand atom-index remap
     new_payloads: list[LigandPayload] = list(t.ligands)

@@ -1,8 +1,6 @@
 # trex/cli.py
 from __future__ import annotations
 
-from pathlib import Path
-
 import typer
 
 from .canon import canonicalize_min
@@ -57,7 +55,7 @@ def validate(
         raise typer.Exit(code=0)
     except Exception as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1) from e
 
 
 @app.command()
@@ -79,7 +77,8 @@ def canon(
             typer.echo(pretty_trex_min(t2))
     except Exception as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1) from e
+
 
 @app.command()
 def translate(
@@ -158,7 +157,7 @@ def translate(
             typer.echo(pretty_trex_full(tf))
     except Exception as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1) from e
 
 
 def main():

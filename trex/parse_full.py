@@ -1,4 +1,4 @@
-# trex/parse_full.py  (drop-in core)
+# trex/parse_full.py  T-REX parser for creating TrexFull model
 from __future__ import annotations
 
 import re
@@ -251,13 +251,13 @@ def parse_trex_full(s: str) -> TrexFull:
             metal=metal, ox=ox, spin=spin, ligands=ligands, pairs=pairs, singles=singles, G=G, X=X
         )
     except ValidationError as e:
-        raise ValueError(f"invalid TrexFull fields: {e}")
+        raise ValueError(f"invalid TrexFull fields: {e}") from e
 
 
 def canonicalize_trex_full_string(s: str) -> str:
     """Parse → canonicalize → pretty, using canon_full.canonicalize_full."""
     t = parse_trex_full(s)
-    tc = canonicalize_full(t)  # this may open SMILES with RDKit; now tokens are intact
+    tc = canonicalize_full(t)
     return _pretty_full(tc)
 
 

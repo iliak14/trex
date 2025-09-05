@@ -5,24 +5,23 @@ from pathlib import Path
 
 from rdkit import Chem
 from rdkit.Chem.rdchem import Mol
-from typing import Final
-
-# --- Reuse proven MOL2-path helpers (mapping, hapticity grouping, pretty) ---
-from trex.xyz_helper import (
-    D_BLOCK_METALS,
-    _connected_components_on_atoms,
-    _fix_fragment_topology_minimal,
-    _noncanonical_smiles_and_order,  # returns (smiles_noH, order0, child1b->smipos1b) using implicit-H
-    _pick_trans_pairs_greedy_by_centroid,
-    _pretty_noncanon_trex,
-    _remove_atom_and_get_fragmaps,
-)
 
 # --- XYZ → bonded mol (Jensen path) ---
 from trex.xyz2mol_tmc import (
     get_basic_mol,  # xyz -> RDKit Mol with bonds & 3D
     get_lig_mol,  # build sanitizable ligand + refine charge
     get_proposed_ligand_charge,  # EHT-based ligand charge guess
+)
+
+# --- Reuse proven MOL2-path helpers (mapping, hapticity grouping, pretty) ---
+from trex.xyz_helper import (
+    D_BLOCK_METALS,
+    _connected_components_on_atoms,
+    _fix_fragment_topology_minimal,
+    _noncanonical_smiles_and_order,
+    _pick_trans_pairs_greedy_by_centroid,
+    _pretty_noncanon_trex,
+    _remove_atom_and_get_fragmaps,
 )
 
 
@@ -295,9 +294,7 @@ def xyz_to_trex_canon(s: str) -> str:
     try:
         from .parse_full import canonicalize_trex_full_string  # type: ignore
     except Exception as e:  # pragma: no cover
-        raise ImportError(
-            "trex.parse_full.canonicalize_trex_full_string is not available."
-        ) from e
+        raise ImportError("trex.parse_full.canonicalize_trex_full_string is not available.") from e
 
     if not isinstance(s, str) or not s.strip():
         raise ValueError("Input must be a non-empty T-REX string.")

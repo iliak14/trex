@@ -2,7 +2,7 @@ name: trex
 channels: [conda-forge]
 dependencies:
   - python=3.11
-  - rdkit
+  - rdkit==2025.03.5
   - openbabel
   - pip
   - pip:
@@ -10,7 +10,5 @@ dependencies:
       - pydantic>=2
       - ruamel.yaml
       - networkx
-      - pytest
-      - black
       - ruff
 

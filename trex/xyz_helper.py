@@ -1,8 +1,8 @@
+# helper functions for xyz to T-REX
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from pathlib import Path
 
 from rdkit import Chem
 from rdkit.Chem.MolStandardize import rdMolStandardize as rdMS
@@ -55,11 +55,7 @@ class NCConvertConfig:
     verbose: bool = True
 
 
-
-
-
 # -------------------- geometry / vector math --------------------
-
 
 
 def _site_vectors_from_centroids(
@@ -299,8 +295,3 @@ def _guess_geometry_from_counts(n_pairs: int, n_singles: int) -> str | None:
     if n_pairs == 3:
         return "O"
     return None
-
-
-
-
-

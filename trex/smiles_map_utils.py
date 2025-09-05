@@ -81,7 +81,8 @@ def canonical_smiles_heavy_mapping_from_smiles(
 
     Returns:
       can_smi        : PLAIN canonical SMILES (no maps, no explicit H)
-      heavy_can2orig : for the i-th heavy token in can_smi, the original heavy index (0-based in input)
+      heavy_can2orig : for the i-th heavy token in can_smi,
+      the original heavy index (0-based in input)
       heavy_orig2can : inverse: original heavy index -> position in can_smi (0-based)
       all_to_heavy   : per-atom original -> heavy ordinal (1-based; 0 for H)
       heavy_to_all   : heavy ordinal (1..Nheavy) -> original atom idx (0-based)
@@ -128,13 +129,15 @@ def remap_indices_from_smiles(
     kekuleSmiles: bool = False,
 ) -> tuple[str, list[int]]:
     """
-    Remap a list of indices from the *input* SMILES to positions in the PLAIN canonical heavy SMILES.
+    Remap a list of indices from the *input* SMILES to
+      positions in the PLAIN canonical heavy SMILES.
 
     Args:
       orig_indices : indices from the input
       mode         :
          - "heavy"  : indices are RDKit heavy atom indices (0-based)
-         - "smiles" : indices are positions in the **printed non-canonical** SMILES writing order (0-based)
+         - "smiles" : indices are positions in the
+         **printed non-canonical** SMILES writing order (0-based)
 
     Returns:
       can_smi, new_positions (0-based positions in canonical heavy SMILES)
@@ -196,10 +199,12 @@ def remap_groups_from_smiles(
     kekuleSmiles: bool = False,
 ) -> tuple[str, list[list[int]]]:
     """
-    Remap groups (e.g., haptic donor sets) from input SMILES to PLAIN canonical heavy SMILES.
+    Remap groups (e.g., haptic donor sets) from input
+    SMILES to PLAIN canonical heavy SMILES.
 
     Returns:
-      can_smi, groups_can (each inner list sorted, 0-based positions in canonical SMILES)
+      can_smi, groups_can (each inner list sorted,
+      0-based positions in canonical SMILES)
     """
     m = Chem.MolFromSmiles(smiles)
     if m is None:
@@ -260,7 +265,8 @@ if __name__ == "__main__":
         "--mode",
         choices=["heavy", "smiles"],
         default="heavy",
-        help="interpret indices/groups as heavy atom indices or as positions in printed non-canonical SMILES",
+        help="interpret indices/groups as heavy atom indices or as "
+        "positions in printed non-canonical SMILES",
     )
     args = p.parse_args()
 

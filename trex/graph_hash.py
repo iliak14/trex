@@ -1,4 +1,4 @@
-# trex/graph_hash.py
+# trex/graph_hash.py Calculate WL hash for final tiebrakers
 from __future__ import annotations
 
 import networkx as nx

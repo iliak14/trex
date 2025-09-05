@@ -71,7 +71,11 @@ params.splitAromaticC = True
 params.splitGrignards = True
 params.adjustCharges = False
 
-MetalNon_Hg = "[#3,#11,#12,#19,#13,#21,#22,#23,#24,#25,#26,#27,#28,#29,#30,#39,#40,#41,#42,#43,#44,#45,#46,#47,#48,#57,#72,#73,#74,#75,#76,#77,#78,#79,#80]~[B,#6,#14,#15,#33,#51,#16,#34,#52,Cl,Br,I,#85]"
+MetalNon_Hg = (
+    "[#3,#11,#12,#19,#13,#21,#22,#23,#24,#25,#26,#27,#28,#29,#30,#39,#40,"
+    "#41,#42,#43,#44,#45,#46,#47,#48,#57,#72,"
+    "#73,#74,#75,#76,#77,#78,#79,#80]~[B,#6,#14,#15,#33,#51,#16,#34,#52,Cl,Br,I,#85]"
+)
 
 pt = GetPeriodicTable
 
@@ -314,13 +318,18 @@ def get_basic_mol(xyz_file, overall_charge):
 def lig_checks(lig_mol, coordinating_atoms):
     """Sending proposed ligand mol object through series of checks.
 
-    - neighbouring coordinating atoms must be connected by pi-bond, aromatic bond (haptic), conjugated system
-    - If I have two neighbouring identical charges -> fail, I would rather change the charge and make a bond
+    - neighbouring coordinating atoms must be connected by
+    pi-bond, aromatic bond (haptic), conjugated system
+    - If I have two neighbouring identical charges -> fail,
+    I would rather change the charge and make a bond
      -> suggest new charge adding/subtracting electrons based on these neighbouring charges
-    - count partial charges: partial charges that are not negative on ligand coordinating atoms count against this ligand
-      -> loop through resonance forms to see if any live up to this, then choose that one.
+    - count partial charges: partial charges that are not negative
+    on ligand coordinating atoms count against this ligand
+      -> loop through resonance forms to see if any live up
+      to this, then choose that one.
       -> partial positive charge on coordinating atom is big red flag
-      -> If "bad" partial charges still exists suggest a new charge: add/subtract electrons based on the values of the partial charges
+      -> If "bad" partial charges still exists suggest a new charge:
+        add/subtract electrons based on the values of the partial charges
     """
     res_mols = rdchem.ResonanceMolSupplier(lig_mol)
     if len(res_mols) == 0:
