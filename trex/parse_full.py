@@ -261,6 +261,12 @@ def canonicalize_trex_full_string(s: str) -> str:
     return _pretty_full(tc)
 
 
+def _to_string(self) -> str:
+    return pretty_trex_full(self)
+
+
+TrexFull.to_string = _to_string
+
 # re-export for callers
 pretty_trex_full = _pretty_full
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
 from dataclasses import dataclass
 
 # model classes:
@@ -398,30 +397,41 @@ def _fmt_ligand(lp: LigandPayload) -> str:
     return f"{lp.kind}:{lp.text}"
 
 
-def _fmt_site(ms: MapSite) -> str:
-    # "lig_idx:atom" or "lig_idx:a+b+c" for multi-atom sites
-    atoms = "+".join(str(a) for a in ms.atoms) if ms.atoms else ""
-    return f"{ms.lig}:{atoms}"
+def _fmt_site(ms):
+    # ms.lig: int (1-based ligand index)
+    # ms.atoms: iterable[int] (empty, 1 atom, or many for haptic)
+    atoms = list(ms.atoms or [])
+    if not atoms:
+        return f"{ms.lig}:"
+    if len(atoms) == 1:
+        return f"{ms.lig}:{atoms[0]}"
+    # ηn site → bracketed, comma-separated list
+    return f"{ms.lig}:[{','.join(str(a) for a in atoms)}]"
 
 
-def _fmt_map_block(pairs: Iterable[tuple[MapSite, MapSite]], singles: Iterable[MapSite]) -> str:
-    pair_chunks = [f"({_fmt_site(a)}, {_fmt_site(b)})" for (a, b) in pairs]
-    single_chunks = [_fmt_site(s) for s in singles]
-
-    if pair_chunks and single_chunks:
-        return "{ " + ", ".join(pair_chunks) + "; " + ", ".join(single_chunks) + " }"
-    elif pair_chunks:
-        return "{ " + ", ".join(pair_chunks) + " }"
-    elif single_chunks:
-        return "{ " + ", ".join(single_chunks) + " }"
-    else:
-        return "{ }"
+def _fmt_map_block(pairs, singles):
+    # pairs: iterable[tuple[MapSite, MapSite]], singles: iterable[MapSite]
+    parts = []
+    for a, b in pairs:
+        parts.append(f"( {_fmt_site(a)}, {_fmt_site(b)} )")
+    for s in singles:
+        parts.append(_fmt_site(s))
+    return "{ " + ", ".join(parts) + " }"
 
 
-def _fmt_header(full: TrexFull) -> str:
-    # Metal + oxidation like "Re{+7}"
-    ox_sign = "+" if full.ox >= 0 else "-"
-    return f"{full.metal}{{{ox_sign}{abs(full.ox)}}}"
+def _fmt_charge(q: int) -> str:
+    return "0" if q == 0 else f"{q:+d}"
+
+
+def _fmt_header(full):
+    # primary: ox (matches TrexFull + parser)
+    q = getattr(full, "ox", None)
+    # optional fallbacks if you happen to pass a different object
+    if q is None:
+        q = getattr(full, "charge", None)
+    if q is None:
+        q = getattr(full, "os", 0)
+    return f"{full.metal}{{{_fmt_charge(int(q))}}}"
 
 
 def _fmt_l_block(full: TrexFull) -> str:
