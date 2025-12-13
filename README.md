@@ -27,9 +27,11 @@ T-REX relies on **RDKit**. It is recommended to use Conda/Mamba.
    git clone https://github.com/iliak14/trex.git
    cd trex
 2. Create Environment:
-   ```conda env create -f environment.yml
+   ```
+   conda env create -f environment.yml
    conda activate trex
 3. Install using pip:
+   '''
    pip install -e .
-4. That's it!
+5. That's it!
    
