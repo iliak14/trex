@@ -1,4 +1,3 @@
-# trex/registry.py (only the Registry class block needs replacing)
 import os
 from pathlib import Path
 
@@ -35,7 +34,6 @@ class Registry(BaseModel):
     def get(self, token: str) -> Ligand:
         return self.ligands[token.lower()]
 
-    # --------- auto-discovery with repo-first preference ---------
 
     @staticmethod
     def _ascend_for_examples_root(start: Path) -> Path | None:

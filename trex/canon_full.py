@@ -5,10 +5,18 @@ from collections.abc import Iterable
 
 from rdkit import Chem
 from rdkit.Chem import rdMolDescriptors as rdMD
+from functools import lru_cache
+from rdkit.Chem import rdmolops
+from rdkit.Chem import rdmolfiles as _rdmolfiles
+
 
 from .graph_hash import hash_mol
 from .model import LigandPayload, MapSite, TrexFull
 from .smiles_map_utils import remap_indices_from_smiles
+
+from itertools import permutations
+
+
 
 # ---------------- helpers: site collection & simple stats ----------------
 
@@ -208,10 +216,362 @@ def _validated_geometry(pairs: list[tuple[MapSite, MapSite]], singles: list[MapS
     """
     cn = _coordination_number(pairs, singles)
     if cn == 6:
-        # Optional stricter check: exactly 3 trans pairs
-        # if len(pairs) == 3: return "O"
-        return "O"
+        if len(pairs) == 3: return "O"
+        #return "O"
     return None
+
+
+#  internal site equivalence (graph-only) 
+from collections import defaultdict as _dd
+
+def _auto_site_equivalences_graph_only(t: TrexFull) -> dict[int, list[list[tuple[int,...]]]]:
+    """
+    Return {lig_idx: [ [site1_atoms...](an equivalence class), ... ] }.
+    Two sites are equivalent if their sets of RDKit canonical ranks match.
+    Uses best-effort mapping from T-REX 1-based atoms -> RDKit indices.
+    """
+    out: dict[int, list[list[tuple[int,...]]]] = {}
+    # collect unique sites per ligand (1-based atom tuples)
+    per_lig: dict[int, list[tuple[int,...]]] = _collect_sites_by_lig(t.pairs, t.singles)
+    for lig_idx, sites in per_lig.items():
+        lp = t.ligands[lig_idx - 1]
+        if lp.kind != "SMILES":
+            continue
+        mol = Chem.MolFromSmiles(lp.text)
+        if mol is None or mol.GetNumAtoms() == 0:
+            continue
+
+        # try to map by atom-map numbers first; else naive 1-based -> 0-based if in range
+        amap = {a.GetAtomMapNum(): a.GetIdx() for a in mol.GetAtoms() if a.GetAtomMapNum() > 0}
+        have_mapnums = bool(amap)
+        n = mol.GetNumAtoms()
+        ranks = Chem.CanonicalRankAtoms(mol, breakTies=False)
+
+        buckets: dict[tuple, list[tuple[int,...]]] = _dd(list)
+        for atoms1 in sites:
+            if not atoms1:
+                continue
+            if have_mapnums and all(a in amap for a in atoms1):
+                atoms0 = [amap[a] for a in atoms1]
+            elif all(1 <= a <= n for a in atoms1):
+                atoms0 = [a - 1 for a in atoms1]
+            else:
+                continue  # can't map safely → skip
+
+            sig = ("graph", len(atoms0), tuple(sorted(ranks[i] for i in atoms0)))
+            buckets[sig].append(tuple(sorted(set(atoms1))))
+
+        classes = [sorted(cls) for cls in buckets.values() if len(cls) > 1]
+        if classes:
+            out[lig_idx] = classes
+    return out
+
+
+def _conn_chargeblind_with_Hs(mol: Chem.Mol) -> Chem.Mol:
+    """
+    Connectivity-only, charge-blind copy with explicit hydrogens.
+    This preserves protonation differences for symmetry detection.
+    """
+    # 1) Add explicit Hs on the ORIGINAL (charged) molecule
+    mh = Chem.AddHs(Chem.Mol(mol), addCoords=False)
+    try:
+        mh.UpdatePropertyCache(strict=False)
+    except Exception:
+        pass
+
+    # 2) Now make the graph charge-blind & drop edge attributes
+    for b in mh.GetBonds():
+        b.SetBondType(Chem.BondType.SINGLE)
+        b.SetIsAromatic(False)
+        b.SetStereo(Chem.BondStereo.STEREONONE)
+    for a in mh.GetAtoms():
+        a.SetIsAromatic(False)
+        a.SetFormalCharge(0)  # charge-blind; H presence distinguishes protonation
+    return mh
+
+
+
+@lru_cache(maxsize=512)
+def _cached_autos_chargeblind(smi: str):
+    m = Chem.MolFromSmiles(smi)
+    if not m:
+        return ()
+    m2 = _conn_chargeblind(m)
+    perms = rdmolops.GetAutomorphisms(m2)  # tuple of permutations idx->idx
+    return tuple(tuple(p) for p in perms)
+
+def _filter_perms_preserve_cip(orig: Chem.Mol, perms):
+    """Optional safety: drop automorphisms that would flip atom CIP codes."""
+    try:
+        Chem.AssignStereochemistry(orig, force=True, cleanIt=True)
+    except Exception:
+        pass
+    cip = {a.GetIdx(): (a.GetProp('_CIPCode') if a.HasProp('_CIPCode') else None)
+           for a in orig.GetAtoms()}
+    kept = []
+    for p in perms:
+        ok = True
+        for i, code in cip.items():
+            if code is None:
+                continue
+            j = p[i]
+            cj = cip.get(j, None)
+            if cj is not None and cj != code:
+                ok = False
+                break
+        if ok:
+            kept.append(p)
+    return tuple(kept)
+
+def _refine_by_rank_classes_chargeblind(smi: str, classes: list[list[tuple[int, ...]]]) -> list[list[tuple[int, ...]]]:
+    """
+    Confirm/derive site equivalence using canonical symmetry classes from
+    CanonicalRankAtoms on a charge-blind connectivity graph.
+    Two sites are equivalent if their multisets of canonical ranks (global!) match.
+    """
+    m = Chem.MolFromSmiles(smi)
+    if not m:
+        return []
+
+    m2 = _conn_chargeblind_with_Hs(m)
+    # global symmetry labels; breakTies=False returns symmetry classes
+    ranks = _rdmolfiles.CanonicalRankAtoms(
+            m2,
+            breakTies=False,
+            includeChirality=True,
+            includeIsotopes=True,
+        )
+
+    def sig(site1b: tuple[int, ...]) -> tuple[int, ...]:
+        # multiset of global symmetry ranks for the atoms in this site
+        return tuple(sorted(ranks[a-1] for a in site1b if a >= 1))
+
+    refined: list[list[tuple[int, ...]]]=[]
+    for cls in classes:
+        # regroup by the rank-multiset signature
+        buckets: dict[tuple[int,...], list[tuple[int,...]]] = {}
+        for s in cls:
+            buckets.setdefault(sig(s), []).append(tuple(sorted(s)))
+        for group in buckets.values():
+            if len(group) > 1:
+                refined.append(sorted(group))
+    return refined
+
+
+
+def _auto_site_equivalences_connectivity_global(t: TrexFull) -> dict[int, list[list[tuple[int, ...]]]]:
+    """
+    Discover internal site equivalence classes per ligand using global
+    canonical rank symmetry on a charge-blind connectivity graph.
+    """
+    out: dict[int, list[list[tuple[int, ...]]]] = {}
+    per_lig = _collect_sites_by_lig(t.pairs, t.singles)
+    for lig_idx, sites in per_lig.items():
+        if not sites:
+            continue
+        pl = t.ligands[lig_idx - 1]
+        if pl.kind != "SMILES":
+            continue
+        # start with a single bucket of all sites; rank refinement will split it
+        refined = _refine_by_rank_classes_chargeblind(pl.text, [sites])
+        if refined:
+            out[lig_idx] = refined
+    return out
+
+
+
+# --- minimize MAP by renaming equivalent sites within ligands ---
+def _lex_signature(pairs: list[tuple[MapSite, MapSite]], singles: list[MapSite]) -> tuple:
+    ps = [((a.lig, tuple(a.atoms)), (b.lig, tuple(b.atoms))) for a, b in pairs]
+    ps.sort()
+    ss = sorted((s.lig, tuple(s.atoms)) for s in singles)
+    return (tuple(ps), tuple(ss))
+
+def _apply_site_renames_for_lig(
+    pairs: list[tuple[MapSite, MapSite]],
+    singles: list[MapSite],
+    lig: int,
+    rename: dict[tuple[int,...], tuple[int,...]],
+) -> tuple[list[tuple[MapSite, MapSite]], list[MapSite]]:
+    def ren(ms: MapSite) -> MapSite:
+        if ms.lig != lig: return ms
+        key = tuple(sorted(ms.atoms))
+        if key in rename:
+            return MapSite(lig=lig, atoms=list(rename[key]))
+        return ms
+
+    out_pairs = []
+    for a,b in pairs:
+        aa, bb = ren(a), ren(b)
+        a2, b2 = (aa, bb) if (aa.lig, aa.atoms) <= (bb.lig, bb.atoms) else (bb, aa)
+        out_pairs.append((a2, b2))
+    out_pairs.sort(key=lambda ab: ((ab[0].lig, ab[0].atoms), (ab[1].lig, ab[1].atoms)))
+    out_singles = [ren(s) for s in singles]
+    out_singles.sort(key=lambda s: (s.lig, s.atoms))
+    return out_pairs, out_singles
+
+def _collapse_internal_symmetry_in_map(
+    t_like: TrexFull,
+    pairs: list[tuple[MapSite, MapSite]],
+    singles: list[MapSite],
+) -> tuple[list[tuple[MapSite, MapSite]], list[MapSite]]:
+    """
+    Greedy, local improvement:
+      - size 2: try the single swap; keep if global lex signature improves
+      - size 3: brute-force all 3! renames; keep the best if it strictly improves
+      - size >=4: skip (do not permute)
+    """
+    site_eq = _auto_site_equivalences_connectivity_global(
+        TrexFull(
+            metal=t_like.metal, ox=t_like.ox, spin=t_like.spin,
+            ligands=t_like.ligands, pairs=pairs, singles=singles, G=t_like.G, X=t_like.X
+        )
+    )
+
+    base_sig = _lex_signature(pairs, singles)
+
+    for lig, classes in (site_eq or {}).items():
+        for cls in classes:
+            # unique site tuples in this class that are actually used
+            used_all = set()
+            for a, b in pairs:
+                if a.lig == lig: used_all.add(tuple(sorted(a.atoms)))
+                if b.lig == lig: used_all.add(tuple(sorted(b.atoms)))
+            for s in singles:
+                if s.lig == lig: used_all.add(tuple(sorted(s.atoms)))
+            used = sorted(t for t in (tuple(sorted(x)) for x in cls) if t in used_all)
+            if len(used) <= 1:
+                continue
+
+            if len(used) == 2:
+                a, b = used
+                swap = {a: b, b: a}
+                cand_pairs, cand_singles = _apply_site_renames_for_lig(pairs, singles, lig, swap)
+                sig = _lex_signature(cand_pairs, cand_singles)
+                if sig < base_sig:
+                    pairs, singles, base_sig = cand_pairs, cand_singles, sig
+
+            elif len(used) == 3:
+                # full 3! search; keep strict lex improvement
+                best_sig = base_sig
+                best_map = None
+                for perm in permutations(used):
+                    if list(perm) == used:
+                        continue  # skip identity
+                    rename = {cur: new for cur, new in zip(used, perm)}
+                    cand_pairs, cand_singles = _apply_site_renames_for_lig(pairs, singles, lig, rename)
+                    sig = _lex_signature(cand_pairs, cand_singles)
+                    if sig < best_sig:
+                        best_sig = sig
+                        best_map = rename
+                if best_map:
+                    pairs, singles = _apply_site_renames_for_lig(pairs, singles, lig, best_map)
+                    base_sig = best_sig
+
+            else:
+                # len(used) >= 4 do nothing (avoid trans-pair flips)
+                continue
+
+    return pairs, singles
+
+
+def _apply_perm(payloads, pairs, singles, mapping):
+    n = len(payloads)
+
+    # Promote to full map: all ligands default to identity
+    full_map: dict[int, int] = {i: i for i in range(1, n + 1)}
+    full_map.update(mapping)
+
+    # Remap payloads
+    out_payloads = [None] * n
+    for old in range(1, n + 1):
+        new = full_map[old]
+        out_payloads[new - 1] = payloads[old - 1]
+
+    # Remap pairs/singles and normalize
+    pairs2, singles2 = _remap_lig_indices(pairs, singles, full_map)
+
+    norm_pairs = []
+    for a, b in pairs2:
+        aa, bb = (a, b) if (a.lig, a.atoms) <= (b.lig, b.atoms) else (b, a)
+        norm_pairs.append((aa, bb))
+    norm_pairs.sort(
+        key=lambda ab: ((ab[0].lig, ab[0].atoms),
+                        (ab[1].lig, ab[1].atoms))
+    )
+    singles2.sort(key=lambda s: (s.lig, s.atoms))
+
+    return out_payloads, norm_pairs, singles2
+
+
+def _minimize_identical_ligands(payloads, pairs, singles):
+    """
+    Greedy global lex-min over each identical-ligand class (k<=6 brute force).
+    
+    CRITICAL: We only group ligands if they are identical in Text, 
+    Denticity, Hapticity, AND Coordination Mass. 
+    This prevents re-ordering ligands that have the same SMILES but different 
+    binding modes (e.g. eta-1 vs eta-2), preserving the rigorous sort order 
+    established in canonicalize_full.
+    """
+    from collections import defaultdict
+    
+    # 1. Re-collect sites to calculate binding properties
+    sites_by_lig = _collect_sites_by_lig(pairs, singles)
+    
+    base_sig = _lex_signature(pairs, singles)
+    classes = defaultdict(list)
+    
+    for i, pl in enumerate(payloads, start=1):
+        # Calculate distinguishing binding metrics
+        dent = _denticity_for_lig(i, sites_by_lig)
+        hap = _max_hapticity_for_lig(i, sites_by_lig)
+        
+        cmw = 0.0
+        if pl.kind == "SMILES":
+            # Calculate coord mass to distinguish linkage isomers
+            # or different coordination sites if atoms differ.
+            site_positions = sorted({pos for site in sites_by_lig.get(i, []) for pos in site})
+            cmw = _coord_mass_for_ligand_smi(pl.text, site_positions)
+        
+        # Group by (Kind, Text, BindingProperties)
+        key = (pl.kind, pl.text, dent, hap, cmw)
+        classes[key].append(i)
+
+    # process classes in ascending smallest index for determinism
+    for _, ligs in sorted(classes.items(), key=lambda kv: min(kv[1])):
+        if len(ligs) < 2:
+            continue
+        slots = sorted(ligs)
+        best_sig = base_sig
+        best_map = None
+
+        if len(slots) <= 6:  # 720 perms worst-case; fine for coordination chemistry
+            for perm in permutations(slots):
+                local = {old: new for old, new in zip(slots, perm)}
+                _, p2, s2 = _apply_perm(payloads, pairs, singles, local)
+                sig = _lex_signature(p2, s2)
+                if sig < best_sig:
+                    best_sig, best_map = sig, local
+        else:
+            # fallback: 
+            usage = {li: [] for li in slots}
+            for a, b in pairs:
+                if a.lig in usage: usage[a.lig].append((0, b.lig, tuple(b.atoms), tuple(a.atoms)))
+                if b.lig in usage: usage[b.lig].append((0, a.lig, tuple(a.atoms), tuple(b.atoms)))
+            for s in singles:
+                if s.lig in usage: usage[s.lig].append((1, float("inf"), (), tuple(s.atoms)))
+            ranked = sorted(((tuple(sorted(v)), li) for li, v in usage.items()), key=lambda x: (x[0], x[1]))
+            best_map = {old: new for new, (_, old) in zip(slots, ranked)}
+            _, p2, s2 = _apply_perm(payloads, pairs, singles, best_map)
+            if _lex_signature(p2, s2) >= best_sig:
+                best_map = None  # don’t worsen
+
+        if best_map:
+            payloads, pairs, singles = _apply_perm(payloads, pairs, singles, best_map)
+            base_sig = best_sig
+
+    return payloads, pairs, singles
 
 
 # ---------------- main canonicalizer ----------------
@@ -285,64 +645,23 @@ def canonicalize_full(t: TrexFull) -> TrexFull:
     payloads2 = [new_payloads[old - 1] for old in order]
     pairs2, singles2 = _remap_lig_indices(pairs1, singles1, order_map)
 
+    # ---------- collapse internal site symmetry (rename within ligands) ----------
+    pairs2, singles2 = _collapse_internal_symmetry_in_map(
+        TrexFull(metal=t.metal, ox=t.ox, spin=t.spin,
+                 ligands=payloads2, pairs=pairs2, singles=singles2, G=t.G, X=t.X),
+        pairs2, singles2
+    )
+
     # ---------- identical-ligand minimization ----------
     from collections import defaultdict
 
-    classes: dict[tuple[str, str], list[int]] = defaultdict(list)
-    for i, pl in enumerate(payloads2, start=1):
-        classes[(pl.kind, pl.text)].append(i)
-
-    perm: dict[int, int] = {}
-    for _, ligs in classes.items():
-        if len(ligs) < 2:
-            continue
-        target_slots = sorted(ligs)  # smallest indices we want to occupy
-
-        # usage signature per ligand (pairs first, then singles)
-        usage: dict[int, list[tuple]] = {li: [] for li in ligs}
-        for a, b in pairs2:
-            if a.lig in usage:
-                usage[a.lig].append((0, b.lig, tuple(b.atoms), tuple(a.atoms)))
-            if b.lig in usage:
-                usage[b.lig].append((0, a.lig, tuple(a.atoms), tuple(b.atoms)))
-        for s in singles2:
-            if s.lig in usage:
-                usage[s.lig].append((1, float("inf"), (), tuple(s.atoms)))
-
-        ranked = sorted(
-            ((tuple(sorted(v)), li) for li, v in usage.items()), key=lambda x: (x[0], x[1])
-        )
-        for tgt_idx, (_, old_li) in zip(target_slots, ranked, strict=False):
-            perm[old_li] = tgt_idx
-
-    if perm:
-        n = len(payloads2)
-        # full identity map + perm (so every key is present)
-        full_map: dict[int, int] = {i: i for i in range(1, n + 1)}
-        full_map.update(perm)
-
-        # remap payload array
-        payloads3: list[LigandPayload] = [None] * n  # type: ignore
-        for old_i in range(1, n + 1):
-            new_i = full_map[old_i]
-            payloads3[new_i - 1] = payloads2[old_i - 1]
-
-        # remap pairs/singles using the FULL map and stably sort
-        pairs3, singles3 = _remap_lig_indices(pairs2, singles2, full_map)
-
-        # normalize pair ordering within tuple and across list
-        norm_pairs = []
-        for a, b in pairs3:
-            aa, bb = (a, b) if (a.lig, a.atoms) <= (b.lig, b.atoms) else (b, a)
-            norm_pairs.append((aa, bb))
-        norm_pairs.sort(key=lambda ab: ((ab[0].lig, ab[0].atoms), (ab[1].lig, ab[1].atoms)))
-        singles3.sort(key=lambda s: (s.lig, s.atoms))
-    else:
-        payloads3, pairs3, singles3 = payloads2, pairs2, singles2
-    # ---------- end identical-ligand minimization ----------
+    payloads3, pairs3, singles3 = _minimize_identical_ligands(payloads2, pairs2, singles2)
 
     # geometry validation (emit only 'O' when CN==6)
-    G2 = _validated_geometry(pairs3, singles3)
+    if t.G=='TP':
+        G2 = 'TP'
+    else:
+        G2 = _validated_geometry(pairs3, singles3)
 
     return TrexFull(
         metal=t.metal,
@@ -379,7 +698,10 @@ def pretty_trex_full(t: TrexFull) -> str:
     singles = ", ".join(_site(s) for s in t.singles)
 
     # geometry policy (only 'O' when CN == 6)
-    Gout = _validated_geometry(t.pairs, t.singles)
+    if t.G != None:
+        Gout = t.G
+    else:
+        Gout = _validated_geometry(t.pairs, t.singles)
 
     ox = f"+{t.ox}" if t.ox > 0 else str(t.ox)
     tail = []

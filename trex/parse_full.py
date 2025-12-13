@@ -198,7 +198,7 @@ def _parse_map_block(body: str):
 
 
 def parse_trex_full(s: str) -> TrexFull:
-    """Parse a T-REX-Full string. Keeps SMILES payloads verbatim (incl. [..])."""
+    """Parse a T-REX-Full string. Keeps SMILES payloads verbatim."""
     parts = _split_top_level(s.strip(), "|")
     hdr = parts[0].strip()
     m = _HEAD.match(hdr)

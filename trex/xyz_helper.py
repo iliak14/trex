@@ -57,6 +57,78 @@ class NCConvertConfig:
 
 # -------------------- geometry / vector math --------------------
 
+def geometry_to_n_trans_pairs(geometry: str | None) -> int | None:
+    """
+    Map human geometry names to the desired number of trans pairs.
+    Robust to case, hyphens/underscores, and common aliases.
+    """
+    if not geometry:
+        return None
+
+    # normalize: lowercase, collapse whitespace, unify hyphens/underscores to spaces
+    g = " ".join(
+        geometry.strip()
+        .lower()
+        .replace("-", " ")
+        .replace("_", " ")
+        .split()
+    )
+
+    # canonical alias table
+    aliases = {
+        # 0 pairs
+        "bent": "bent",
+        "trigonal planar": "trigonal planar",
+        "trpl": "trigonal planar",
+        "tp": "trigonal planar",
+        "tetrahedral": "tetrahedral",
+        "thd": "tetrahedral",
+
+        # 1 pair
+        "linear": "linear",
+        "lin": "linear",
+        "seesaw": "seesaw",
+        "see saw": "seesaw",
+        "t shape": "t shape",     # accept 't shape' after lowercasing
+        "t shaped": "t shape",
+        "t shaped planar": "t shape",
+        "trigonal bipyramidal": "trigonal bipyramidal",
+        "trigonal bi pyramidal": "trigonal bipyramidal",
+        "tbp": "trigonal bipyramidal",
+        "pentagonal bipyramidal": "pentagonal bipyramidal",
+        "penta gonal bipyramidal": "pentagonal bipyramidal",
+
+        # 2 pairs
+        "square planar": "square planar",
+        "sqpl": "square planar",
+        "square pyramidal": "square pyramidal",
+        "sqpy": "square pyramidal",
+
+        # 3 pairs
+        "octahedral": "octahedral",
+        "oct": "octahedral",
+        "trigonal prismatic": "trigonal prismatic",
+        "tr pr": "trigonal prismatic",
+        "trpr": "trigonal prismatic",
+        "tpra": "trigonal prismatic",
+    }
+
+    g = aliases.get(g, g)  # resolve alias if possible
+
+    zero = {"bent", "trigonal planar", "tetrahedral"}
+    one = {"linear", "seesaw", "t shape", "trigonal bipyramidal", "pentagonal bipyramidal"}
+    two = {"square planar", "square pyramidal"}
+    three = {"octahedral", "trigonal prismatic"}
+
+    if g in zero:  return 0
+    if g in one:   return 1
+    if g in two:   return 2
+    if g in three: return 3
+    return None
+
+
+
+
 
 def _site_vectors_from_centroids(
     mol: Mol, m_idx: int, sites_old: list[list[int]]
@@ -110,6 +182,43 @@ def _angle_between_vectors(u, v) -> float:
     cosang = (u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (du * dv)
     cosang = max(-1.0, min(1.0, float(cosang)))
     return math.degrees(math.acos(cosang))
+
+
+def _pick_top_k_trans_pairs_by_centroid(
+    mol, m_idx: int, sites_old: list[list[int]], k: int
+) -> tuple[list[tuple[int, int]], list[int]]:
+    """
+    Pick the top-k non-overlapping site pairs with the largest inter-site angles
+    (via centroid vectors). No angle thresholding is applied. If k == 0, return
+    no pairs and all sites as singles. If fewer than k disjoint pairs exist,
+    return as many as possible.
+    """
+    if k <= 0:
+        return [], list(range(len(sites_old)))
+
+    vecs = _site_vectors_from_centroids(mol, m_idx, sites_old)
+    candidates: list[tuple[int, int, float]] = []
+    for i in range(len(vecs)):
+        for j in range(i + 1, len(vecs)):
+            ang = _angle_between_vectors(vecs[i], vecs[j])
+            candidates.append((i, j, ang))
+
+    # Sort by descending angle (most trans first)
+    candidates.sort(key=lambda t: t[2], reverse=True)
+
+    used: set[int] = set()
+    pairs: list[tuple[int, int]] = []
+    for i, j, _ang in candidates:
+        if i in used or j in used:
+            continue
+        pairs.append((i, j))
+        used.add(i)
+        used.add(j)
+        if len(pairs) >= k:
+            break
+
+    singles = [s for s in range(len(vecs)) if s not in used]
+    return pairs, singles
 
 
 # -------------------- fragmentation --------------------

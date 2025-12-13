@@ -18,7 +18,7 @@ class TrexMin(BaseModel):
     ligands: list[str]
     pairs: list[tuple[int, int]] = Field(default_factory=list)  # ligand-level pairs (1-based)
     singles: list[int] = Field(default_factory=list)  # ligand-level singletons (1-based)
-    G: str | None = None  # geometry flag (e.g., S, O, TBP, SPY, etc.)
+    G: str | None = None  # geometry flag (e.g. O, TP.)
     lig_hashes: list[str] | None = None  # optional structural hashes used for canonical tiebreaks
 
     def cn(self) -> int:
@@ -69,9 +69,47 @@ class TrexFull(BaseModel):
     def cn(self) -> int:
         """Coordination number = number of sites = 2*len(pairs) + len(singles)."""
         return 2 * len(self.pairs) + len(self.singles)
+    def get_geo_type(self) -> str:
+        """
+        Get geometry type from count of pairs and singles.
+        If G is provided, return it. Otherwise infer a coarse geometry from site counts.
+        Conventions mirror your prior labels:
+        - p = len(pairs), s = len(singles)
+        - p==3      -> 'O'     (octahedral, CN=6)
+        - p==2      -> 'sqpl' if s==0 else 'sqpy'   (square planar vs square pyramidal)
+        - p==1 & s==0 -> 'ln'  (linear, CN=2)
+        - p==1 & s==1 -> 'tsh' (T-shaped, CN=3)
+        - p==1 & s==2 -> 'ssw' (see-saw, CN=4)
+        - p==1 & s==3 -> 'trbp' (trigonal bipyramidal, CN=5)
+        - p==1 & s>=4 -> 'pntbp' (pentagonal TBP-like catch-all)
+        - p==0 & s==2 -> 'bnt'  (bent, CN=2)
+        - p==0 & s==3 -> 'trpl' (trigonal planar, CN=3)
+        - else       -> 'thd'  (default “three-dimensional” bucket)
+        """
+        if self.G is not None:
+            return self.G
+
+        p = len(self.pairs)
+        s = len(self.singles)
+
+        if p == 3:
+            return 'O'
+        elif p == 2:
+            return 'sqpl' if s == 0 else 'sqpy'
+        elif p == 1:
+            if   s == 0: return 'ln'
+            elif s == 1: return 'tsh'
+            elif s == 2: return 'ssw'
+            elif s == 3: return 'trbp'
+            else:        return 'pntbp'
+        else:
+            if   s == 2: return 'bnt'
+            elif s == 3: return 'trpl'
+            elif s == 4: return 'thd'
+            else:        return 'unk'
 
 
-# In some import orders, Pydantic v2 wants an explicit rebuild
+
 LigandPayload.model_rebuild()
 MapSite.model_rebuild()
 TrexFull.model_rebuild()

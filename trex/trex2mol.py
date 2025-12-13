@@ -6,11 +6,10 @@ from dataclasses import dataclass
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
-# --- Types from your T-REX model ---
-# (Import at runtime inside the function to avoid import cycles)
-TrexFull = None  # filled lazily
-LigandPayload = None  # filled lazily
-MapSite = None  # filled lazily
+# --- Types from T-REX model ---
+TrexFull = None  
+LigandPayload = None  
+MapSite = None  
 
 
 @dataclass(frozen=True)
@@ -39,7 +38,7 @@ class Trex2MolResult:
 def _written_order_to_rdidx(smi: str) -> list[int]:
     """
     Map SMILES *writing positions* (0-based) to RDKit atom indices for `smi`.
-    Strategy mirrors your canonicalizer helper: write atom map numbers equal to RD indices,
+    Strategy mirrors canonicalizer helper: write atom map numbers equal to RD indices,
     then re-canonicalize and read back the order of [:map] tags.
 
     Returns a list pos -> rd_idx.
@@ -77,7 +76,7 @@ def _copy_mol_into(dst: Chem.RWMol, src: Chem.Mol) -> tuple[int, dict[int, int]]
         na.SetFormalCharge(a.GetFormalCharge())
         na.SetIsAromatic(a.GetIsAromatic())
         na.SetChiralTag(a.GetChiralTag())
-        na.SetNoImplicit(True)  # avoid sanitization surprises during build
+        na.SetNoImplicit(True)  
         gidx = dst.AddAtom(na)
         amap[a.GetIdx()] = gidx
 
@@ -127,9 +126,9 @@ def trex_to_mol(
     """
     _ensure_module_refs()
 
-    # Parse (lazily import parser here to avoid forcing canon_full import at module import time)
+    # Parse 
     if isinstance(trex, str):
-        from trex.parse_full import parse_trex_full as _parse  # noqa: WPS433
+        from trex.parse_full import parse_trex_full as _parse 
 
         t: TrexFull = _parse(trex)
         trex_str = trex
@@ -155,7 +154,7 @@ def trex_to_mol(
 
     metal = Chem.Atom(z)
     if set_metal_formal_charge_from_ox:
-        # Store ox as formal charge (common modeling trick; useful downstream)
+        # Store ox as formal charge
         metal.SetFormalCharge(int(t.ox))
     metal.SetNoImplicit(True)
     metal_idx = rw.AddAtom(metal)
@@ -208,7 +207,7 @@ def trex_to_mol(
         # dedupe/sort for determinism
         return sorted(set(out))
 
-    # 3) Metal–site dative bonds (pairs and singles cover *sites*; collect once)
+    # 3) Metal–site dative bonds 
     seen_sites: set[SiteKey] = set()
 
     def _remember_and_dative(site: MapSite):
@@ -249,7 +248,7 @@ def trex_to_mol(
                 dative_bond_ids.append(b.GetIdx())
 
         else:
-            # monodentate (or centroids disabled) → original behavior: bond each site atom to metal
+            # monodentate: bond each site atom to metal
             for g in gst:
                 rw.AddBond(g, metal_idx, Chem.BondType.DATIVE)
                 b = rw.GetBondBetweenAtoms(g, metal_idx)
@@ -291,7 +290,7 @@ def trex_to_mol(
             rw.GetAtomWithIdx(gidx).SetProp(
                 "TREX_site", f"{site.lig}:[{','.join(map(str,sorted(site.atoms)))}]"
             )
-        # (optional) tether ghost to all haptic atoms with ZERO bonds so subgraphs are connected
+        # tether ghost to all haptic atoms with ZERO bonds so subgraphs are connected
         for aidx in atoms:
             rw.AddBond(gidx, aidx, Chem.BondType.ZERO)
             b = rw.GetBondBetweenAtoms(gidx, aidx)
@@ -318,7 +317,7 @@ def trex_to_mol(
     # 5) Finalize
     mol = rw.GetMol()
     if sanitize:
-        Chem.SanitizeMol(mol, catchErrors=True)  # be tolerant; dative/zero-order can trip valence
+        Chem.SanitizeMol(mol, catchErrors=True) 
     AllChem.AssignStereochemistry(mol, force=True, cleanIt=True)
 
     return Trex2MolResult(

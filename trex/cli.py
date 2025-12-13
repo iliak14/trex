@@ -8,7 +8,7 @@ from .canon_full import canonicalize_full
 from .model import LigandPayload, MapSite, TrexFull
 from .parse_full import parse_trex_full, pretty_trex_full
 from .parse_min import parse_trex_min, pretty_trex_min
-from .validate import validate_min  # full-specific validation can be added later
+from .validate import validate_min  
 
 app = typer.Typer(add_completion=False, help="T-REX CLI — Trans-pair RElations eXpression")
 
@@ -17,7 +17,7 @@ app = typer.Typer(add_completion=False, help="T-REX CLI — Trans-pair RElations
 
 
 def _looks_full(s: str) -> bool:
-    """Heuristic: does the string look like FULL (payload kinds present)?"""
+    """Heuristic: does the string look like FULL?"""
     u = s.upper()
     return any(tok in u for tok in ("SMILES:", "SELFIES:", "INCHI:", "TOKEN:"))
 

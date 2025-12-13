@@ -29,7 +29,7 @@ def enumerate_trex_maps_by_counts(
     # 2) multidentate rules
     preserve_intra_pairs: bool = True,
     forbid_new_intra_pairs: bool = True,
-    # cross-ligand pairs from the input are NOT preserved (we explore them)
+    # cross-ligand pairs from the input are NOT preserved
     preserve_cross_pairs: bool = False,
     # 3) “counts first”: by default, honor input len(pairs)/len(singles)
     use_input_counts: bool = True,
@@ -96,7 +96,7 @@ def enumerate_trex_maps_by_counts(
         return ("graph", len(atoms0), tuple(sorted(ids[i] for i in atoms0)))
 
     def _site_ecfp_signature(mol, atoms0: list[int], radius: int) -> tuple:
-        # local environment for the whole site (multi-atom OK)
+        # local environment for the whole site 
         fp = rdMolDescriptors.GetMorganFingerprint(
             mol, radius, useCounts=True, fromAtoms=atoms0, useChirality=True
         )
@@ -114,10 +114,9 @@ def enumerate_trex_maps_by_counts(
         """
         {lig_idx: [ {frozenset(1-based site atoms), ...}, ... ] }
 
-        Robust to T-REX vs RDKit index mismatches:
           - If SMILES contains atom-map numbers, use them.
           - Else, use naive (a-1) only when all site atoms fit in RDKit's index range.
-          - Otherwise, skip symmetry for that ligand (graceful).
+          - Otherwise, skip symmetry for that ligand.
         """
         out: dict[int, list[set[frozenset]]] = {}
         if not collapse_internal_symmetry or Chem is None:

@@ -50,7 +50,7 @@ def _written_order_noH(
 
     ids_1b = [int(x) for x in re.findall(r":(\d+)\]", s)]
 
-    # If we asked for canonical and the build suppressed printing tags,
+    # If asked for canonical and the build suppressed printing tags,
     # just compute canonical order directly from ranks:
     if canonical and len(ids_1b) == 0:
         ranks = Chem.CanonicalRankAtoms(noH, includeChirality=isomericSmiles)
@@ -249,7 +249,7 @@ def remap_groups_from_smiles(
     return plain_can, out_groups
 
 
-# --------------- CLI for quick debugging ---------------
+# --------------- CLI for debugging ---------------
 if __name__ == "__main__":
     import argparse
 

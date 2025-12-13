@@ -13,7 +13,7 @@ from trex.xyz2mol_tmc import (
     get_proposed_ligand_charge,  # EHT-based ligand charge guess
 )
 
-# --- Reuse proven MOL2-path helpers (mapping, hapticity grouping, pretty) ---
+# --- Use helpers (mapping, hapticity grouping, pretty) ---
 from trex.xyz_helper import (
     D_BLOCK_METALS,
     _connected_components_on_atoms,
@@ -22,6 +22,8 @@ from trex.xyz_helper import (
     _pick_trans_pairs_greedy_by_centroid,
     _pretty_noncanon_trex,
     _remove_atom_and_get_fragmaps,
+    geometry_to_n_trans_pairs,
+    _pick_top_k_trans_pairs_by_centroid
 )
 
 
@@ -91,6 +93,7 @@ def noncanonical_trex_from_xyz(
     xyz_path: str | Path,
     overall_charge: int,
     angle_trans: float = 150.0,
+    geometry: str | None = None,
 ) -> str:
     """
     XYZ → non-canonical T-REX (mapping tied to printed SMILES) + EHT ligand charges.
@@ -98,6 +101,9 @@ def noncanonical_trex_from_xyz(
       • MAP indices are *SMILES writing positions* (per ligand).
       • Haptic sites are bracketed; trans pairs picked by centroid vectors.
       • Metal oxidation state = overall_charge - sum(ligand_charges by EHT).
+      If `geometry` is one of the supported names, choose exactly that many
+    non-overlapping, most-trans site pairs (no threshold). Otherwise fall back
+    to the greedy-by-cutoff logic with `angle_trans`.
     """
     xyz_path = Path(xyz_path)
 
@@ -162,7 +168,7 @@ def noncanonical_trex_from_xyz(
             site_old_to_child1b[a_old] for a_old in donors_old if site_to_frag[a_old] == fid
         ]
 
-        # minimal robust fixes BEFORE EHT/mapping
+        # minimal fixes BEFORE EHT/mapping
         frag_fix = _fix_fragment_topology_minimal(frag, donor_child1b)
 
         # map child(1b, with H) -> heavy(1b) on frag_fix
@@ -174,6 +180,7 @@ def noncanonical_trex_from_xyz(
             q0 = int(get_proposed_ligand_charge(frag_fix))
         except Exception:
             q0 = 0
+        #print(q0)
         try:
             # note: get_lig_mol expects 0-based indices (on frag_fix)
             lig_best, q = get_lig_mol(frag_fix, q0, [i - 1 for i in donor_child1b])
@@ -207,9 +214,17 @@ def noncanonical_trex_from_xyz(
         for site in comps:
             global_sites_old.append((lig_temp, site))
 
-    pairs_idx, singles_idx = _pick_trans_pairs_greedy_by_centroid(
-        mol, m_idx, [s for (_, s) in global_sites_old], angle_trans
-    )
+    sites_only = [s for (_, s) in global_sites_old]
+    k = geometry_to_n_trans_pairs(geometry)
+
+    if k is not None:
+        pairs_idx, singles_idx = _pick_top_k_trans_pairs_by_centroid(
+            mol, m_idx, sites_only, k
+        )
+    else:
+        pairs_idx, singles_idx = _pick_trans_pairs_greedy_by_centroid(
+            mol, m_idx, sites_only, angle_trans
+        )
 
     # helper: OLD atom set → (lig_temp, SMILES positions 1b) using stored heavy-only maps
     def _site_to_out(si: int) -> tuple[int, list[int]]:
@@ -250,9 +265,14 @@ def noncanonical_trex_from_xyz(
     metal_ox = int(overall_charge - ligand_charge_sum)
 
     # 8) Compose non-canonical T-REX (ηⁿ bracketed; implicit-H SMILES)
-    return _pretty_noncanon_trex(
-        metal_symbol, metal_ox, lig_smiles, pairs_sites, singles_sites, G=None
-    )
+    if geometry=="trigonal prismatic":
+        return _pretty_noncanon_trex(
+            metal_symbol, metal_ox, lig_smiles, pairs_sites, singles_sites, G="TP"
+            )
+    else:
+        return _pretty_noncanon_trex(
+            metal_symbol, metal_ox, lig_smiles, pairs_sites, singles_sites, G=None
+            )
 
 
 def _canonicalize_trex_string(s: str) -> str:
@@ -270,8 +290,9 @@ def xyz_to_trex(
     overall_charge: int,
     canonicalize_fn=None,
     angle_trans: float = 150.0,
+    geometry: str | None= None,
 ) -> str:
-    s_nc = noncanonical_trex_from_xyz(xyz_path, overall_charge, angle_trans=angle_trans)
+    s_nc = noncanonical_trex_from_xyz(xyz_path, overall_charge, angle_trans=angle_trans, geometry=geometry)
     return canonicalize_fn(s_nc) if callable(canonicalize_fn) else s_nc
 
 
@@ -292,8 +313,8 @@ def xyz_to_trex_canon(s: str) -> str:
     """
     # Lazy import to avoid any circular import surprises.
     try:
-        from .parse_full import canonicalize_trex_full_string  # type: ignore
-    except Exception as e:  # pragma: no cover
+        from .parse_full import canonicalize_trex_full_string 
+    except Exception as e:  
         raise ImportError("trex.parse_full.canonicalize_trex_full_string is not available.") from e
 
     if not isinstance(s, str) or not s.strip():

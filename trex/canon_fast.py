@@ -6,12 +6,12 @@ import math
 from collections.abc import Iterable
 
 from .model import MapSite, TrexFull
-from .parse_full import parse_trex_full, pretty_trex_full  # reuse your parser/printer (no RDKit)
+from .parse_full import parse_trex_full, pretty_trex_full  
 
 # ------------------------ Lightweight SMILES atom tokenizer ------------------------
 # This is intentionally simple and robust to common organic/inorganic ligand SMILES.
 # It counts "atom tokens" in the display order so that 1-based indices in MAP
-# line up with the token position list (best-effort, no RDKit dependency).
+# line up with the token position list (no RDKit dependency).
 
 _TWO_LETTER = {
     # Halogens
@@ -80,7 +80,7 @@ _ARO_SINGLE = {
     "as": "As",
 }  # handle "se"/"as" gracefully
 
-# Approx atomic masses for ranking (lightweight; add to taste)
+# Approx atomic masses for ranking
 _MASS = {
     "H": 1.008,
     "B": 10.81,
@@ -209,7 +209,7 @@ def smiles_atom_list(smi: str) -> list[str]:
                 i += 1
             continue
 
-        # two-letter element?
+        # two-letter element
         if i + 1 < L:
             di = smi[i : i + 2]
             if di in _TWO_LETTER:
@@ -237,7 +237,7 @@ def _mass_of(sym: str) -> float:
 
 
 def ligand_exact_mass_approx(smi: str) -> float:
-    # Implicit H not counted; good enough for ordering stability
+    # Implicit H not counted
     return sum(_mass_of(a) for a in smiles_atom_list(smi))
 
 
@@ -364,7 +364,7 @@ def canonicalize_fast(t: TrexFull) -> TrexFull:
     ligands2 = [t.ligands[old - 1] for old in order]
     pairs2, singles2 = _remap_lig_indices(t.pairs, t.singles, order_map)
 
-    # ---------- identical-ligand minimization (usage-signature) ----------
+    # ---------- identical-ligand minimization ----------
     from collections import defaultdict
 
     classes: dict[tuple[str, str], list[int]] = defaultdict(list)
@@ -397,7 +397,7 @@ def canonicalize_fast(t: TrexFull) -> TrexFull:
         n = len(ligands2)
         full_map = {i: i for i in range(1, n + 1)}
         full_map.update(perm)
-        ligands3 = [None] * n  # type: ignore
+        ligands3 = [None] * n  
         for old_i in range(1, n + 1):
             ligands3[full_map[old_i] - 1] = ligands2[old_i - 1]
         pairs3, singles3 = _remap_lig_indices(pairs2, singles2, full_map)
