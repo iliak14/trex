@@ -33,5 +33,4 @@ T-REX relies on **RDKit**. It is recommended to use Conda/Mamba.
 3. Install using pip:
    ```
    pip install -e .
-5. That's it!
    
