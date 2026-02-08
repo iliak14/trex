@@ -7,9 +7,9 @@ from rdkit import Chem
 from rdkit.Chem import AllChem
 
 # --- Types from T-REX model ---
-TrexFull = None  
-LigandPayload = None  
-MapSite = None  
+TrexFull = None
+LigandPayload = None
+MapSite = None
 
 
 @dataclass(frozen=True)
@@ -76,7 +76,7 @@ def _copy_mol_into(dst: Chem.RWMol, src: Chem.Mol) -> tuple[int, dict[int, int]]
         na.SetFormalCharge(a.GetFormalCharge())
         na.SetIsAromatic(a.GetIsAromatic())
         na.SetChiralTag(a.GetChiralTag())
-        na.SetNoImplicit(True)  
+        na.SetNoImplicit(True)
         gidx = dst.AddAtom(na)
         amap[a.GetIdx()] = gidx
 
@@ -126,9 +126,9 @@ def trex_to_mol(
     """
     _ensure_module_refs()
 
-    # Parse 
+    # Parse
     if isinstance(trex, str):
-        from trex.parse_full import parse_trex_full as _parse 
+        from trex.parse_full import parse_trex_full as _parse
 
         t: TrexFull = _parse(trex)
         trex_str = trex
@@ -207,7 +207,7 @@ def trex_to_mol(
         # dedupe/sort for determinism
         return sorted(set(out))
 
-    # 3) Metal–site dative bonds 
+    # 3) Metal–site dative bonds
     seen_sites: set[SiteKey] = set()
 
     def _remember_and_dative(site: MapSite):
@@ -317,7 +317,7 @@ def trex_to_mol(
     # 5) Finalize
     mol = rw.GetMol()
     if sanitize:
-        Chem.SanitizeMol(mol, catchErrors=True) 
+        Chem.SanitizeMol(mol, catchErrors=True)
     AllChem.AssignStereochemistry(mol, force=True, cleanIt=True)
 
     return Trex2MolResult(

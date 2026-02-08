@@ -31,7 +31,7 @@ def enumerate_trex_maps_by_counts(
     forbid_new_intra_pairs: bool = True,
     # cross-ligand pairs from the input are NOT preserved
     preserve_cross_pairs: bool = False,
-    # 3) “counts first”: by default, honor input len(pairs)/len(singles)
+    # 3) "counts first": by default, honor input len(pairs)/len(singles)
     use_input_counts: bool = True,
     pairs_required: int | None = None,
     singles_required: int | None = None,
@@ -96,7 +96,7 @@ def enumerate_trex_maps_by_counts(
         return ("graph", len(atoms0), tuple(sorted(ids[i] for i in atoms0)))
 
     def _site_ecfp_signature(mol, atoms0: list[int], radius: int) -> tuple:
-        # local environment for the whole site 
+        # local environment for the whole site
         fp = rdMolDescriptors.GetMorganFingerprint(
             mol, radius, useCounts=True, fromAtoms=atoms0, useChirality=True
         )
@@ -437,12 +437,22 @@ def _fmt_l_block(full: TrexFull) -> str:
     return "L=[ " + ", ".join(_fmt_ligand(lp) for lp in full.ligands) + " ]"
 
 
-def _fmt_tail_flags(full: TrexFull) -> str:
+def _fmt_tail_flags(full: TrexFull, x_override: str | None = None) -> str:
+    """
+    Format tail flags (G and X).
+
+    Args:
+        full: TrexFull object
+        x_override: If provided, use this value for X instead of full.X
+    """
     tail = []
     if getattr(full, "G", None):
         tail.append(f"G:{full.G}")
-    if getattr(full, "X", None):
-        tail.append(f"X:{full.X}")
+
+    x_val = x_override if x_override is not None else getattr(full, "X", None)
+    if x_val:
+        tail.append(f"X:{x_val}")
+
     return (" | " + " ".join(tail)) if tail else ""
 
 
@@ -463,12 +473,21 @@ def trex_strings_from_enum(
     site_symmetry_mode: str = "strict",  # or "hybrid"
     ecfp_radius: int = 4,
     limit: int | None = None,
+    # NEW: chirality enumeration
+    enumerate_enantiomers: bool = True,
 ) -> list[str]:
     """
     Run enumeration then render each map as a T-REX string.
 
-    If `full_or_string` is a string, you must provide `parse_fn: (str) -> TrexFull`.
+    If enumerate_enantiomers=True (default):
+    - Point-chiral isomers are output twice with X:@ and X:@@
+    - Helical-chiral isomers (Δ/Λ) are output twice with X:Δ and X:Λ
+    - Achiral isomers have no X flag
+
+    If `full_or_string` is a string, it will be parsed using parse_trex_full.
     """
+    from trex.chirality import has_helical_chirality, is_chiral
+
     if isinstance(full_or_string, TrexFull):
         full = full_or_string
     else:
@@ -493,10 +512,43 @@ def trex_strings_from_enum(
     # render each map back into a full T-REX string, preserving ligands & flags
     header = _fmt_header(full)
     l_block = _fmt_l_block(full)
-    tail = _fmt_tail_flags(full)
 
     out: list[str] = []
     for m in enum:
         map_block = _fmt_map_block(m.pairs, m.singles)
-        out.append(f"{header} | {l_block} | MAP:{map_block}{tail}")
+
+        if enumerate_enantiomers:
+            # Build a TrexFull to check chirality
+            t = TrexFull(
+                metal=full.metal,
+                ox=full.ox,
+                spin=full.spin,
+                ligands=full.ligands,
+                pairs=list(m.pairs),
+                singles=list(m.singles),
+                G=full.G,
+                X=None,
+            )
+
+            if is_chiral(t):
+                # Point-chiral: emit both enantiomers with @/@@
+                tail_1 = _fmt_tail_flags(full, x_override="@")
+                tail_2 = _fmt_tail_flags(full, x_override="@@")
+                out.append(f"{header} | {l_block} | MAP:{map_block}{tail_1}")
+                out.append(f"{header} | {l_block} | MAP:{map_block}{tail_2}")
+            elif has_helical_chirality(t):
+                # Helical-chiral: emit both enantiomers with Δ/Λ
+                tail_1 = _fmt_tail_flags(full, x_override="Δ")
+                tail_2 = _fmt_tail_flags(full, x_override="Λ")
+                out.append(f"{header} | {l_block} | MAP:{map_block}{tail_1}")
+                out.append(f"{header} | {l_block} | MAP:{map_block}{tail_2}")
+            else:
+                # Not chiral: emit once, no X flag
+                tail = _fmt_tail_flags(full, x_override=None)
+                out.append(f"{header} | {l_block} | MAP:{map_block}{tail}")
+        else:
+            # No chirality enumeration: just emit the map
+            tail = _fmt_tail_flags(full)
+            out.append(f"{header} | {l_block} | MAP:{map_block}{tail}")
+
     return out

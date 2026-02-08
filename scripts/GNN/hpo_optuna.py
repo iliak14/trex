@@ -1,32 +1,57 @@
 #!/usr/bin/env python3
-import argparse, json, os, shutil, subprocess, sys, tempfile, uuid
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import uuid
 from pathlib import Path
 
 import optuna
 
 
-def run_once(pybin: str, script: str, train: str, val: str, test: str,
-             params: dict, base_save_dir: str) -> dict:
+def run_once(
+    pybin: str, script: str, train: str, val: str, test: str, params: dict, base_save_dir: str
+) -> dict:
     """Launch hyper_mpnn.py with a trial's params; return dict from report.json."""
     trial_dir = os.path.join(base_save_dir, f"trial_{uuid.uuid4().hex[:8]}")
     os.makedirs(trial_dir, exist_ok=True)
 
     # Build CLI
     cmd = [
-        pybin, script,
-        "--train", train, "--val", val, "--test", test,
-        "--save_dir", trial_dir,
-        "--epochs", str(params["epochs"]),
-        "--batch_size", str(params["batch_size"]),
-        "--layers", str(params["layers"]),
-        "--hidden", str(params["hidden"]),
-        "--lr", str(params["lr"]),
-        "--weight_decay", str(params["wd"]),
-        "--dropout", str(params["dropout"]),
-        "--edrop", str(params["edrop"]),
-        "--hedrop", str(params["hedrop"]),
-        "--aux_weight", str(params["aux_weight"]),
-        "--seed", str(params["seed"]),
+        pybin,
+        script,
+        "--train",
+        train,
+        "--val",
+        val,
+        "--test",
+        test,
+        "--save_dir",
+        trial_dir,
+        "--epochs",
+        str(params["epochs"]),
+        "--batch_size",
+        str(params["batch_size"]),
+        "--layers",
+        str(params["layers"]),
+        "--hidden",
+        str(params["hidden"]),
+        "--lr",
+        str(params["lr"]),
+        "--weight_decay",
+        str(params["wd"]),
+        "--dropout",
+        str(params["dropout"]),
+        "--edrop",
+        str(params["edrop"]),
+        "--hedrop",
+        str(params["hedrop"]),
+        "--aux_weight",
+        str(params["aux_weight"]),
+        "--seed",
+        str(params["seed"]),
     ]
 
     # boolean/categorical toggles
@@ -45,8 +70,10 @@ def run_once(pybin: str, script: str, train: str, val: str, test: str,
     if params["use_calibrator"]:
         cmd += [
             "--use_calibrator",
-            "--calib_lr_mult", str(params["calib_lr_mult"]),
-            "--calib_reg", str(params["calib_reg"]),
+            "--calib_lr_mult",
+            str(params["calib_lr_mult"]),
+            "--calib_reg",
+            str(params["calib_reg"]),
         ]
         if params["calib_positive"]:
             cmd.append("--calib_positive")
@@ -75,7 +102,7 @@ def run_once(pybin: str, script: str, train: str, val: str, test: str,
         shutil.rmtree(trial_dir, ignore_errors=True)
         raise FileNotFoundError(f"report.json not found in {trial_dir}")
 
-    with open(report_path, "r") as f:
+    with open(report_path) as f:
         rep = json.load(f)
 
     # Keep the best runs; prune the rest
@@ -86,8 +113,10 @@ def run_once(pybin: str, script: str, train: str, val: str, test: str,
                 if p.is_dir():
                     shutil.rmtree(p, ignore_errors=True)
                 else:
-                    try: p.unlink()
-                    except: pass
+                    try:
+                        p.unlink()
+                    except Exception:
+                        pass
 
     return rep | {"_trial_dir": trial_dir}
 
@@ -109,7 +138,7 @@ def make_search_space(trial: optuna.Trial) -> dict:
 
     # Inductive bias toggles
     prenorm = trial.suggest_categorical("prenorm", [False, True])
-    target_scale = trial.suggest_categorical("target_scale", [True]) 
+    target_scale = trial.suggest_categorical("target_scale", [True])
     early_stop = trial.suggest_categorical("early_stop", [True])
 
     # EMA
@@ -118,7 +147,9 @@ def make_search_space(trial: optuna.Trial) -> dict:
 
     # Calibrator
     use_calibrator = trial.suggest_categorical("use_calibrator", [False])
-    calib_positive = trial.suggest_categorical("calib_positive", [True]) if use_calibrator else False
+    calib_positive = (
+        trial.suggest_categorical("calib_positive", [True]) if use_calibrator else False
+    )
     calib_lr_mult = trial.suggest_float("calib_lr_mult", 0.1, 0.5) if use_calibrator else 0.2
     calib_reg = trial.suggest_float("calib_reg", 1e-8, 1e-2, log=True) if use_calibrator else 0.0
 
@@ -132,13 +163,27 @@ def make_search_space(trial: optuna.Trial) -> dict:
     seed = trial.suggest_int("seed", 1, 10)
 
     return dict(
-        layers=layers, hidden=hidden, dropout=dropout, edrop=edrop, hedrop=hedrop,
-        lr=lr, wd=wd, batch_size=batch_size, epochs=epochs,
-        prenorm=prenorm, target_scale=target_scale, early_stop=early_stop,
-        ema_eval=ema_eval, ema_decay=ema_decay,
-        use_calibrator=use_calibrator, calib_positive=calib_positive,
-        calib_lr_mult=calib_lr_mult, calib_reg=calib_reg,
-        aux_weight=aux_weight, no_dative=no_dative, no_site=no_site,
+        layers=layers,
+        hidden=hidden,
+        dropout=dropout,
+        edrop=edrop,
+        hedrop=hedrop,
+        lr=lr,
+        wd=wd,
+        batch_size=batch_size,
+        epochs=epochs,
+        prenorm=prenorm,
+        target_scale=target_scale,
+        early_stop=early_stop,
+        ema_eval=ema_eval,
+        ema_decay=ema_decay,
+        use_calibrator=use_calibrator,
+        calib_positive=calib_positive,
+        calib_lr_mult=calib_lr_mult,
+        calib_reg=calib_reg,
+        aux_weight=aux_weight,
+        no_dative=no_dative,
+        no_site=no_site,
         seed=seed,
     )
 
@@ -151,11 +196,19 @@ def main():
     p.add_argument("--script", default="hyper_mpnn.py")
     p.add_argument("--python", default=sys.executable)
     p.add_argument("--study", default="hypermpnn_hpo")
-    p.add_argument("--storage", default=None, help="Optuna storage URL (e.g. sqlite:///hpo.db). If omitted, in-memory.")
+    p.add_argument(
+        "--storage",
+        default=None,
+        help="Optuna storage URL (e.g. sqlite:///hpo.db). If omitted, in-memory.",
+    )
     p.add_argument("--n_trials", type=int, default=40)
     p.add_argument("--timeout", type=int, default=None)
     p.add_argument("--save_root", default="hpo_runs")
-    p.add_argument("--keep_all", action="store_true", help="Keep all trial dirs (default keeps only best.pt & report.json).")
+    p.add_argument(
+        "--keep_all",
+        action="store_true",
+        help="Keep all trial dirs (default keeps only best.pt & report.json).",
+    )
     p.add_argument(
         "--top_k",
         type=int,
@@ -163,7 +216,6 @@ def main():
         help="How many best trials to dump into the summary for later full training.",
     )
     args = p.parse_args()
-
 
     args = p.parse_args()
 
@@ -214,10 +266,7 @@ def main():
     for k, v in bt.user_attrs.items():
         print(f"    {k}: {v}")
 
-    complete_trials = [
-        t for t in study.trials
-        if t.state == optuna.trial.TrialState.COMPLETE
-    ]
+    complete_trials = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
     complete_trials.sort(key=lambda t: t.value)
     top_k = min(args.top_k, len(complete_trials))
     top_trials = complete_trials[:top_k]
@@ -247,4 +296,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

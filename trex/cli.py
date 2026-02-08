@@ -8,7 +8,7 @@ from .canon_full import canonicalize_full
 from .model import LigandPayload, MapSite, TrexFull
 from .parse_full import parse_trex_full, pretty_trex_full
 from .parse_min import parse_trex_min, pretty_trex_min
-from .validate import validate_min  
+from .validate import validate_min
 
 app = typer.Typer(add_completion=False, help="T-REX CLI — Trans-pair RElations eXpression")
 

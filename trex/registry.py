@@ -34,7 +34,6 @@ class Registry(BaseModel):
     def get(self, token: str) -> Ligand:
         return self.ligands[token.lower()]
 
-
     @staticmethod
     def _ascend_for_examples_root(start: Path) -> Path | None:
         """

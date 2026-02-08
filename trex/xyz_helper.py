@@ -57,6 +57,7 @@ class NCConvertConfig:
 
 # -------------------- geometry / vector math --------------------
 
+
 def geometry_to_n_trans_pairs(geometry: str | None) -> int | None:
     """
     Map human geometry names to the desired number of trans pairs.
@@ -66,13 +67,7 @@ def geometry_to_n_trans_pairs(geometry: str | None) -> int | None:
         return None
 
     # normalize: lowercase, collapse whitespace, unify hyphens/underscores to spaces
-    g = " ".join(
-        geometry.strip()
-        .lower()
-        .replace("-", " ")
-        .replace("_", " ")
-        .split()
-    )
+    g = " ".join(geometry.strip().lower().replace("-", " ").replace("_", " ").split())
 
     # canonical alias table
     aliases = {
@@ -83,13 +78,12 @@ def geometry_to_n_trans_pairs(geometry: str | None) -> int | None:
         "tp": "trigonal planar",
         "tetrahedral": "tetrahedral",
         "thd": "tetrahedral",
-
         # 1 pair
         "linear": "linear",
         "lin": "linear",
         "seesaw": "seesaw",
         "see saw": "seesaw",
-        "t shape": "t shape",     # accept 't shape' after lowercasing
+        "t shape": "t shape",  # accept 't shape' after lowercasing
         "t shaped": "t shape",
         "t shaped planar": "t shape",
         "trigonal bipyramidal": "trigonal bipyramidal",
@@ -97,13 +91,11 @@ def geometry_to_n_trans_pairs(geometry: str | None) -> int | None:
         "tbp": "trigonal bipyramidal",
         "pentagonal bipyramidal": "pentagonal bipyramidal",
         "penta gonal bipyramidal": "pentagonal bipyramidal",
-
         # 2 pairs
         "square planar": "square planar",
         "sqpl": "square planar",
         "square pyramidal": "square pyramidal",
         "sqpy": "square pyramidal",
-
         # 3 pairs
         "octahedral": "octahedral",
         "oct": "octahedral",
@@ -120,14 +112,15 @@ def geometry_to_n_trans_pairs(geometry: str | None) -> int | None:
     two = {"square planar", "square pyramidal"}
     three = {"octahedral", "trigonal prismatic"}
 
-    if g in zero:  return 0
-    if g in one:   return 1
-    if g in two:   return 2
-    if g in three: return 3
+    if g in zero:
+        return 0
+    if g in one:
+        return 1
+    if g in two:
+        return 2
+    if g in three:
+        return 3
     return None
-
-
-
 
 
 def _site_vectors_from_centroids(
