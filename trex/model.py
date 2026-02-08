@@ -46,10 +46,13 @@ class MapSite(BaseModel):
       - lig   : 1-based ligand index referring into TrexFull.ligands
       - atoms : 1-based *local* atom indices within that ligand's payload
                 (for SMILES these track atom-map remaps).
+      - coord : optional 3D centroid (x, y, z) for chirality computation.
+                Excluded from serialization (not part of T-REX string).
     """
 
     lig: int
     atoms: list[int] = Field(default_factory=list)
+    coord: tuple[float, float, float] | None = Field(default=None, exclude=True)
 
 
 class TrexFull(BaseModel):
@@ -64,11 +67,12 @@ class TrexFull(BaseModel):
     pairs: list[tuple[MapSite, MapSite]] = Field(default_factory=list)  # site-level pairs
     singles: list[MapSite] = Field(default_factory=list)  # site-level singletons
     G: str | None = None
-    X: str | None = None  # reserved for future central chirality/aux flags
+    X: str | None = None  # chirality flag (@, @@) or other aux flags
 
     def cn(self) -> int:
         """Coordination number = number of sites = 2*len(pairs) + len(singles)."""
         return 2 * len(self.pairs) + len(self.singles)
+
     def get_geo_type(self) -> str:
         """
         Get geometry type from count of pairs and singles.
@@ -84,7 +88,7 @@ class TrexFull(BaseModel):
         - p==1 & s>=4 -> 'pntbp' (pentagonal TBP-like catch-all)
         - p==0 & s==2 -> 'bnt'  (bent, CN=2)
         - p==0 & s==3 -> 'trpl' (trigonal planar, CN=3)
-        - else       -> 'thd'  (default “three-dimensional” bucket)
+        - else       -> 'thd'  (default "three-dimensional" bucket)
         """
         if self.G is not None:
             return self.G
@@ -93,21 +97,29 @@ class TrexFull(BaseModel):
         s = len(self.singles)
 
         if p == 3:
-            return 'O'
+            return "O"
         elif p == 2:
-            return 'sqpl' if s == 0 else 'sqpy'
+            return "sqpl" if s == 0 else "sqpy"
         elif p == 1:
-            if   s == 0: return 'ln'
-            elif s == 1: return 'tsh'
-            elif s == 2: return 'ssw'
-            elif s == 3: return 'trbp'
-            else:        return 'pntbp'
+            if s == 0:
+                return "ln"
+            elif s == 1:
+                return "tsh"
+            elif s == 2:
+                return "ssw"
+            elif s == 3:
+                return "trbp"
+            else:
+                return "pntbp"
         else:
-            if   s == 2: return 'bnt'
-            elif s == 3: return 'trpl'
-            elif s == 4: return 'thd'
-            else:        return 'unk'
-
+            if s == 2:
+                return "bnt"
+            elif s == 3:
+                return "trpl"
+            elif s == 4:
+                return "thd"
+            else:
+                return "unk"
 
 
 LigandPayload.model_rebuild()

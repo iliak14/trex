@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 enumerate_children_mp.py
 Multiprocessing enumeration (per site) producing:
@@ -12,12 +11,21 @@ Inputs: --state_dir from Script 1 (class_inv.pkl, ligdb.pkl, parents.json)
 Output: --output_jsonl (one T-REX per line)
 """
 
-import argparse, os, json, pickle, uuid, sys, time, random, bisect
-from typing import Tuple, List
+import argparse
+import bisect
+import json
+import os
+import pickle
+import random
+import sys
+import time
+import uuid
 from copy import deepcopy
 from multiprocessing import get_context
+
 from rdkit import RDLogger
-RDLogger.DisableLog('rdApp.*')
+
+RDLogger.DisableLog("rdApp.*")
 
 # ---- parse/pretty ----
 try:
@@ -30,8 +38,10 @@ except Exception:
 def _adj_from_pairs(pairs, dent):
     adj = [set() for _ in range(dent)]
     for i, j in pairs:
-        adj[i].add(j); adj[j].add(i)
+        adj[i].add(j)
+        adj[j].add(i)
     return adj
+
 
 def _compute_role_map(orig_pairs, cand_pairs, dent):
     """
@@ -61,9 +71,11 @@ def _compute_role_map(orig_pairs, cand_pairs, dent):
     used = [False] * dent
 
     def consistent(k):
-        oi = order[k]; ci = mapping[oi]
+        oi = order[k]
+        ci = mapping[oi]
         for kk in range(k):
-            oj = order[kk]; cj = mapping[oj]
+            oj = order[kk]
+            cj = mapping[oj]
             if cj == -1:
                 continue
             if (oj in A_o[oi]) != (cj in A_c[ci]):
@@ -73,36 +85,41 @@ def _compute_role_map(orig_pairs, cand_pairs, dent):
     def dfs(k):
         if k == dent:
             return True
-        oi = order[k]; d = deg_o[oi]
+        oi = order[k]
+        d = deg_o[oi]
         for ci in by_deg_c.get(d, []):
             if used[ci]:
                 continue
-            mapping[oi] = ci; used[ci] = True
+            mapping[oi] = ci
+            used[ci] = True
             if consistent(k) and dfs(k + 1):
                 return True
-            mapping[oi] = -1; used[ci] = False
+            mapping[oi] = -1
+            used[ci] = False
         return False
 
     return mapping if dfs(0) else None
 
 
-
 # ------------ globals loaded by initializer ------------
 G_CLASS_INV = None
-G_LIGDB     = None
-G_PER_SLOT_CAP     = 0
-G_TMP_DIR          = None
-G_DOUBLE_SAMPLES   = 1000
-G_RNG              = None  # per-process RNG
+G_LIGDB = None
+G_PER_SLOT_CAP = 0
+G_TMP_DIR = None
+G_DOUBLE_SAMPLES = 1000
+G_RNG = None  # per-process RNG
+
 
 def _init_worker(class_inv_path, ligdb_path, per_slot_cap, double_samples, seed, tmp_dir):
     """Load heavy dicts + config once per worker."""
     global G_CLASS_INV, G_LIGDB, G_PER_SLOT_CAP, G_DOUBLE_SAMPLES, G_TMP_DIR, G_RNG
-    with open(class_inv_path, "rb") as f: G_CLASS_INV = pickle.load(f)
-    with open(ligdb_path, "rb") as f:     G_LIGDB     = pickle.load(f)
-    G_PER_SLOT_CAP   = int(per_slot_cap)
+    with open(class_inv_path, "rb") as f:
+        G_CLASS_INV = pickle.load(f)
+    with open(ligdb_path, "rb") as f:
+        G_LIGDB = pickle.load(f)
+    G_PER_SLOT_CAP = int(per_slot_cap)
     G_DOUBLE_SAMPLES = int(double_samples)
-    G_TMP_DIR        = tmp_dir
+    G_TMP_DIR = tmp_dir
     # per-process deterministic seed (if provided), decorrelated by pid
     base = int(seed) if seed is not None else None
     if base is None:
@@ -110,11 +127,14 @@ def _init_worker(class_inv_path, ligdb_path, per_slot_cap, double_samples, seed,
     else:
         G_RNG = random.Random((base << 16) ^ os.getpid())
 
+
 # ------------ string-only planning & rendering ------------
+
 
 def _rank_map_for_smi(smi: str):
     atoms_lists = G_LIGDB[smi]["site_atoms"]
     return {tuple(sorted(a)): r for r, a in enumerate(atoms_lists)}
+
 
 def _plan_parent_string_only(parent_str: str):
     """
@@ -126,7 +146,6 @@ def _plan_parent_string_only(parent_str: str):
     except Exception:
         return None, None
 
-
     ligs = []
     slots = []
     for pos, lig in enumerate(t.ligands, start=1):
@@ -137,21 +156,23 @@ def _plan_parent_string_only(parent_str: str):
 
         ligs.append({"smi": smi, "rank_map": _rank_map_for_smi(smi)})
 
-
         class_key = G_LIGDB[smi]["class"]
         cands = [c for c in G_CLASS_INV.get(class_key, []) if c != smi]
         if cands:
-            slots.append({
-                "lig_idx":  pos,
-                "orig_smi": smi,
-                "orig_atoms": G_LIGDB[smi]["site_atoms"],
-                "orig_trans_pairs": G_LIGDB[smi].get("site_trans_pairs", []),
-                "cand_smis":  cands,
-                "cand_atoms": [G_LIGDB[c]["site_atoms"] for c in cands],
-                "class_key":  class_key,
-            })
+            slots.append(
+                {
+                    "lig_idx": pos,
+                    "orig_smi": smi,
+                    "orig_atoms": G_LIGDB[smi]["site_atoms"],
+                    "orig_trans_pairs": G_LIGDB[smi].get("site_trans_pairs", []),
+                    "cand_smis": cands,
+                    "cand_atoms": [G_LIGDB[c]["site_atoms"] for c in cands],
+                    "class_key": class_key,
+                }
+            )
 
     return t, {"ligs": ligs, "slots": slots}
+
 
 def _render_apply_swaps(t, plan, swaps):
     """
@@ -166,7 +187,7 @@ def _render_apply_swaps(t, plan, swaps):
         slot = plan["slots"][sidx]
         dent = len(slot["orig_atoms"])
         orig_pairs = slot.get("orig_trans_pairs", [])
-        cand_smi   = slot["cand_smis"][cidx]
+        cand_smi = slot["cand_smis"][cidx]
         cand_pairs = G_LIGDB.get(cand_smi, {}).get("site_trans_pairs", [])
         rm = _compute_role_map(orig_pairs, cand_pairs, dent)
         role_maps[sidx] = rm if rm is not None else list(range(dent))  # identity fallback
@@ -176,9 +197,9 @@ def _render_apply_swaps(t, plan, swaps):
         slot = plan["slots"][sidx]
         t2.ligands[slot["lig_idx"] - 1].text = slot["cand_smis"][cidx]
 
-    lig_rank     = {i+1: plan["ligs"][i]["rank_map"] for i in range(len(plan["ligs"]))}
+    lig_rank = {i + 1: plan["ligs"][i]["rank_map"] for i in range(len(plan["ligs"]))}
     slot_for_pos = {slot["lig_idx"]: j for j, slot in enumerate(plan["slots"])}
-    swaps_dict   = dict(swaps)
+    swaps_dict = dict(swaps)
 
     def _new_atoms(lig_pos, atoms_tuple):
         j = slot_for_pos.get(lig_pos, None)
@@ -197,7 +218,8 @@ def _render_apply_swaps(t, plan, swaps):
     # pairs
     new_pairs = []
     for a, b in t.pairs:
-        aa = deepcopy(a); bb = deepcopy(b)
+        aa = deepcopy(a)
+        bb = deepcopy(b)
         aa.atoms = _new_atoms(a.lig, a.atoms)
         bb.atoms = _new_atoms(b.lig, b.atoms)
         new_pairs.append((aa, bb))
@@ -224,7 +246,7 @@ def _render_apply_swaps(t, plan, swaps):
 #        cidx = swaps_dict[j]
 #        return list(plan["slots"][j]["cand_atoms"][cidx][r])
 
-    # pairs
+# pairs
 #    new_pairs = []
 #    for a, b in t.pairs:
 #        aa = deepcopy(a); bb = deepcopy(b)
@@ -233,7 +255,7 @@ def _render_apply_swaps(t, plan, swaps):
 #        new_pairs.append((aa, bb))
 #    t2.pairs = new_pairs
 #
-    # singles
+# singles
 #    new_singles = []
 #    for s in t.singles:
 #        ss = deepcopy(s)
@@ -245,7 +267,8 @@ def _render_apply_swaps(t, plan, swaps):
 
 # ------------ enumeration: all 1-swap + sampled 2-swap ------------
 
-def _enumerate_one_and_sampled_two(parent_str: str) -> List[str]:
+
+def _enumerate_one_and_sampled_two(parent_str: str) -> list[str]:
     """
     Return list of pretty T-REX strings consisting of:
       • all single substitutions (per site, optionally capped per slot)
@@ -256,11 +279,15 @@ def _enumerate_one_and_sampled_two(parent_str: str) -> List[str]:
     if t is None:
         return []
 
-    out: List[str] = []
+    out: list[str] = []
 
     # ---- all single substitutions ----
     for sidx, slot in enumerate(plan["slots"]):
-        m = len(slot["cand_smis"]) if G_PER_SLOT_CAP <= 0 else min(G_PER_SLOT_CAP, len(slot["cand_smis"]))
+        m = (
+            len(slot["cand_smis"])
+            if G_PER_SLOT_CAP <= 0
+            else min(G_PER_SLOT_CAP, len(slot["cand_smis"]))
+        )
         for cidx in range(m):
             child = _render_apply_swaps(t, plan, [(sidx, cidx)])
             out.append(pretty_trex_full(child))
@@ -274,10 +301,12 @@ def _enumerate_one_and_sampled_two(parent_str: str) -> List[str]:
         sizes = [len(plan["slots"][i]["cand_smis"]) for i in range(S)]
         for i in range(S - 1):
             si = sizes[i]
-            if si == 0: continue
+            if si == 0:
+                continue
             for j in range(i + 1, S):
                 sj = sizes[j]
-                if sj == 0: continue
+                if sj == 0:
+                    continue
                 w = si * sj
                 if w > 0:
                     pairs.append((i, j, si, sj))
@@ -317,9 +346,11 @@ def _enumerate_one_and_sampled_two(parent_str: str) -> List[str]:
 
     return out
 
+
 # ------------ worker ------------
 
-def _worker(parent: str) -> Tuple[str, int, int]:
+
+def _worker(parent: str) -> tuple[str, int, int]:
     """
     Per-parent worker.
     Writes a JSON shard containing: { parent_string: [list_of_child_strings] }
@@ -328,13 +359,13 @@ def _worker(parent: str) -> Tuple[str, int, int]:
     n_ok = n_err = 0
     try:
         lines = _enumerate_one_and_sampled_two(parent)
-        
+
         # Structure: { parent_key: [child1, child2, ...] }
         data = {parent: lines}
-        
+
         with open(shard, "w", encoding="utf-8") as f:
             json.dump(data, f)
-            
+
         n_ok = len(lines)
     except Exception as e:
         # On error, write an empty dict for this parent to avoid file-not-found issues later
@@ -342,51 +373,80 @@ def _worker(parent: str) -> Tuple[str, int, int]:
             json.dump({parent: []}, f)
         n_err = 1
         print(f"[worker-error] {e}", file=sys.stderr, flush=True)
-        
+
     return shard, n_ok, n_err
+
 
 # ------------ small progress helper ------------
 
+
 def _fmt_time(sec: float) -> str:
-    if sec < 60: return f"{sec:5.1f}s"
+    if sec < 60:
+        return f"{sec:5.1f}s"
     m, s = divmod(int(sec), 60)
-    if m < 60: return f"{m:02d}m{s:02d}s"
+    if m < 60:
+        return f"{m:02d}m{s:02d}s"
     h, m = divmod(m, 60)
     return f"{h:02d}h{m:02d}m"
+
 
 def _print_progress(done, total, n_children, n_failed, start_ts, last_print, interval):
     now = time.time()
     if last_print is None or (now - last_print) >= interval or done == total:
         elapsed = now - start_ts
         rate = done / elapsed if elapsed > 0 else 0.0
-        eta = (total - done) / rate if rate > 0 else float('inf')
-        msg = (f"\r[prog] parents {done}/{total} "
-               f"| children {n_children:,} "
-               f"| failed {n_failed} "
-               f"| elapsed {_fmt_time(elapsed)} "
-               f"| eta {_fmt_time(eta)}")
+        eta = (total - done) / rate if rate > 0 else float("inf")
+        msg = (
+            f"\r[prog] parents {done}/{total} "
+            f"| children {n_children:,} "
+            f"| failed {n_failed} "
+            f"| elapsed {_fmt_time(elapsed)} "
+            f"| eta {_fmt_time(eta)}"
+        )
         print(msg, end="", file=sys.stderr, flush=True)
         return now
     return last_print
 
+
 # ------------ main ------------
+
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--state_dir", required=True, help="Directory from script 1 (class_inv.pkl, ligdb.pkl, parents.json)")
+    ap.add_argument(
+        "--state_dir",
+        required=True,
+        help="Directory from script 1 (class_inv.pkl, ligdb.pkl, parents.json)",
+    )
     ap.add_argument("--output_jsonl", required=True, help="Output newline-delimited children (raw)")
-    ap.add_argument("--output_map_jsonl", required=True, help="Output 2: JSONL mapping {parent: [children]}")
+    ap.add_argument(
+        "--output_map_jsonl", required=True, help="Output 2: JSONL mapping {parent: [children]}"
+    )
     ap.add_argument("--processes", type=int, default=4)
-    ap.add_argument("--per_slot_cap", type=int, default=0, help="Cap candidates per slot for SINGLE swaps (0 = all)")
-    ap.add_argument("--double_samples", type=int, default=1000, help="Number of RANDOM DOUBLE substitutions per parent")
-    ap.add_argument("--random_seed", type=int, default=None, help="Seed for reproducible sampling (optional)")
-    ap.add_argument("--progress_interval", type=float, default=0.5, help="Seconds between progress updates")
+    ap.add_argument(
+        "--per_slot_cap",
+        type=int,
+        default=0,
+        help="Cap candidates per slot for SINGLE swaps (0 = all)",
+    )
+    ap.add_argument(
+        "--double_samples",
+        type=int,
+        default=1000,
+        help="Number of RANDOM DOUBLE substitutions per parent",
+    )
+    ap.add_argument(
+        "--random_seed", type=int, default=None, help="Seed for reproducible sampling (optional)"
+    )
+    ap.add_argument(
+        "--progress_interval", type=float, default=0.5, help="Seconds between progress updates"
+    )
     args = ap.parse_args()
 
-    with open(os.path.join(args.state_dir, "parents.json"), "r", encoding="utf-8") as f:
+    with open(os.path.join(args.state_dir, "parents.json"), encoding="utf-8") as f:
         parents = json.load(f)
     class_inv_path = os.path.join(args.state_dir, "class_inv.pkl")
-    ligdb_path     = os.path.join(args.state_dir, "ligdb.pkl")
+    ligdb_path = os.path.join(args.state_dir, "ligdb.pkl")
 
     tmp_dir = os.path.join(args.state_dir, "tmp_enum")
     os.makedirs(tmp_dir, exist_ok=True)
@@ -399,23 +459,33 @@ def main():
     done = n_children = n_failed = 0
 
     # open output file and stream shards as they complete
-    with open(args.output_jsonl, "w", encoding="utf-8") as out_raw, \
-         open(args.output_map_jsonl, "w", encoding="utf-8") as out_map, \
-         ctx.Pool(processes=args.processes,
-                  initializer=_init_worker,
-                  initargs=(class_inv_path, ligdb_path, args.per_slot_cap, args.double_samples, args.random_seed, tmp_dir)) as pool:
-
+    with (
+        open(args.output_jsonl, "w", encoding="utf-8") as out_raw,
+        open(args.output_map_jsonl, "w", encoding="utf-8") as out_map,
+        ctx.Pool(
+            processes=args.processes,
+            initializer=_init_worker,
+            initargs=(
+                class_inv_path,
+                ligdb_path,
+                args.per_slot_cap,
+                args.double_samples,
+                args.random_seed,
+                tmp_dir,
+            ),
+        ) as pool,
+    ):
         for shard, n_ok, n_err in pool.imap_unordered(_worker, parents, chunksize=1):
             done += 1
             n_children += n_ok
-            n_failed   += n_err
+            n_failed += n_err
 
             if os.path.exists(shard):
                 try:
-                    with open(shard, "r", encoding="utf-8") as f:
+                    with open(shard, encoding="utf-8") as f:
                         # Load the structured data: {parent: [c1, c2...]}
                         data_map = json.load(f)
-                    
+
                     # 1. Write to Map File (JSONL format)
                     # json.dump writes the dict to the file, then we add a newline
                     json.dump(data_map, out_map)
@@ -423,7 +493,7 @@ def main():
 
                     # 2. Write to Raw File (Just children)
                     # Extract the list of values (children)
-                    for parent_key, children_list in data_map.items():
+                    for _parent_key, children_list in data_map.items():
                         for child in children_list:
                             out_raw.write(child + "\n")
 
@@ -432,7 +502,9 @@ def main():
                 finally:
                     os.remove(shard)
 
-            last_print = _print_progress(done, total, n_children, n_failed, start_ts, last_print, args.progress_interval)
+            last_print = _print_progress(
+                done, total, n_children, n_failed, start_ts, last_print, args.progress_interval
+            )
 
         print(file=sys.stderr)
 
@@ -441,6 +513,6 @@ def main():
     print(f"   - Parent maps: {args.output_map_jsonl}")
     print(f"   - Failed parents: {n_failed}")
 
+
 if __name__ == "__main__":
     main()
-

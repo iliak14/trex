@@ -16,12 +16,16 @@ Update:
 - Persist site_trans_pairs and trans_count in LIGDB.
 """
 
-import argparse, os, json, pickle
+import argparse
+import json
+import os
+import pickle
 from collections import defaultdict
-from typing import Iterable, List, Tuple, Dict, Set
-from rdkit import Chem
-from rdkit import RDLogger
-RDLogger.DisableLog('rdApp.*')
+from collections.abc import Iterable
+
+from rdkit import Chem, RDLogger
+
+RDLogger.DisableLog("rdApp.*")
 
 try:
     import pandas as pd
@@ -30,10 +34,10 @@ except Exception:
 
 try:
     from trex.parse_full import parse_trex_full
-    from trex.trex2mol import trex_to_mol, Trex2MolResult
+    from trex.trex2mol import Trex2MolResult, trex_to_mol
 except Exception:
     from parse_full import parse_trex_full
-    from trex2mol import trex_to_mol, Trex2MolResult
+    from trex2mol import Trex2MolResult, trex_to_mol
 
 try:
     from canon_full import canonicalize_full
@@ -43,28 +47,33 @@ except Exception:
 
 # ---------- helpers ----------
 
+
 def _sites_for_ligand(t, lig_idx_1b: int):
     out = []
     for a, b in t.pairs:
-        if a.lig == lig_idx_1b: out.append(a)
-        if b.lig == lig_idx_1b: out.append(b)
+        if a.lig == lig_idx_1b:
+            out.append(a)
+        if b.lig == lig_idx_1b:
+            out.append(b)
     for s in t.singles:
-        if s.lig == lig_idx_1b: out.append(s)
+        if s.lig == lig_idx_1b:
+            out.append(s)
     return out
 
-def _catom_indices_for_ligand(t, lig_idx_1b: int) -> List[int]:
+
+def _catom_indices_for_ligand(t, lig_idx_1b: int) -> list[int]:
     """
     Return 1-based local atom indices in this ligand that actually coordinate
     (i.e. appear in at least one site in pairs/singles).
     """
-    catoms: Set[int] = set()
+    catoms: set[int] = set()
     for site in _sites_for_ligand(t, lig_idx_1b):
         for a1b in site.atoms:
             catoms.add(a1b)
     return sorted(catoms)
 
 
-def _compile_smarts_list(patterns: List[str]):
+def _compile_smarts_list(patterns: list[str]):
     """Compile a list of SMARTS patterns to RDKit Mol objects."""
     if not patterns:
         return []
@@ -79,7 +88,7 @@ def _compile_smarts_list(patterns: List[str]):
 
 def _ligand_matches_any_smarts_catom_centered(
     smi: str,
-    catoms_1b: List[int],
+    catoms_1b: list[int],
     qs,
 ) -> bool:
     """
@@ -110,7 +119,8 @@ def _ligand_charge(smi: str) -> int:
     except Exception:
         return 0
 
-def _donor_elem_set_for_site(res: Trex2MolResult, lig_1b: int, atoms_1b: List[int]):
+
+def _donor_elem_set_for_site(res: Trex2MolResult, lig_1b: int, atoms_1b: list[int]):
     elems = set()
     pos_map = res.ligand_pos1b_to_global[lig_1b - 1]
     for a1b in atoms_1b:
@@ -121,7 +131,8 @@ def _donor_elem_set_for_site(res: Trex2MolResult, lig_1b: int, atoms_1b: List[in
                 elems.add(res.mol.GetAtomWithIdx(g).GetSymbol())
     return frozenset(elems) if elems else frozenset({"X"})
 
-def _first_anchor_symbol(res: Trex2MolResult, lig_1b: int, atoms_1b: List[int]) -> str:
+
+def _first_anchor_symbol(res: Trex2MolResult, lig_1b: int, atoms_1b: list[int]) -> str:
     pos_map = res.ligand_pos1b_to_global[lig_1b - 1]
     for a1b in sorted(atoms_1b):
         i0 = a1b - 1
@@ -131,14 +142,18 @@ def _first_anchor_symbol(res: Trex2MolResult, lig_1b: int, atoms_1b: List[int]) 
                 return res.mol.GetAtomWithIdx(g).GetSymbol()
     return "X"
 
-def _internal_trans_pairs_ranked(t, lig_idx_1b: int, sites_sorted) -> Tuple[Tuple[int, int], ...]:
+
+def _internal_trans_pairs_ranked(t, lig_idx_1b: int, sites_sorted) -> tuple[tuple[int, int], ...]:
     """
     sites_sorted: the ordered list of site objects for this ligand (the same order we persist).
-    Returns a tuple of (i,j) indices with i<j among those sites for which the pair is intra-ligand TRANS.
+    Returns a tuple of (i,j) indices with i<j among
+    those sites for which the pair is intra-ligand TRANS.
     """
     # map site atoms -> rank index (use sorted tuple for stable key)
-    rank_map: Dict[Tuple[int, ...], int] = {tuple(sorted(s.atoms)): i for i, s in enumerate(sites_sorted)}
-    pairs: Set[Tuple[int, int]] = set()
+    rank_map: dict[tuple[int, ...], int] = {
+        tuple(sorted(s.atoms)): i for i, s in enumerate(sites_sorted)
+    }
+    pairs: set[tuple[int, int]] = set()
     for a, b in t.pairs:
         if a.lig == lig_idx_1b and b.lig == lig_idx_1b:
             ia = rank_map.get(tuple(sorted(a.atoms)))
@@ -149,7 +164,9 @@ def _internal_trans_pairs_ranked(t, lig_idx_1b: int, sites_sorted) -> Tuple[Tupl
             pairs.add((i, j))
     return tuple(sorted(pairs))
 
+
 # ---------- builders ----------
+
 
 def build_indices_strict(strings: Iterable[str]):
     """
@@ -160,7 +177,8 @@ def build_indices_strict(strings: Iterable[str]):
     LIGDB = {}
     for s in strings:
         try:
-            t = parse_trex_full(s); res = trex_to_mol(t, annotate_props=True)
+            t = parse_trex_full(s)
+            res = trex_to_mol(t, annotate_props=True)
         except Exception:
             continue
         for k, lig in enumerate(t.ligands, start=1):
@@ -185,8 +203,12 @@ def build_indices_strict(strings: Iterable[str]):
             haps = tuple(sorted(len(s.atoms) for s in sites_sorted))
             chg = _ligand_charge(smi)
 
-            donors_per_site = [tuple(sorted(_donor_elem_set_for_site(res, s.lig, s.atoms))) for s in sites_sorted]
-            donor_multiset = tuple(sorted((len(s.atoms), donors_per_site[i]) for i, s in enumerate(sites_sorted)))
+            donors_per_site = [
+                tuple(sorted(_donor_elem_set_for_site(res, s.lig, s.atoms))) for s in sites_sorted
+            ]
+            donor_multiset = tuple(
+                sorted((len(s.atoms), donors_per_site[i]) for i, s in enumerate(sites_sorted))
+            )
 
             # NEW: intra-ligand trans pairs & count
             trans_pairs = _internal_trans_pairs_ranked(t, k, sites_sorted)
@@ -205,6 +227,7 @@ def build_indices_strict(strings: Iterable[str]):
                 CLASS_INV[class_key].append(smi)
     return dict(CLASS_INV), LIGDB
 
+
 def build_indices_loose(strings: Iterable[str]):
     """
     LOOSE class key:
@@ -215,7 +238,8 @@ def build_indices_loose(strings: Iterable[str]):
     LIGDB = {}
     for s in strings:
         try:
-            t = parse_trex_full(s); res = trex_to_mol(t, annotate_props=True)
+            t = parse_trex_full(s)
+            res = trex_to_mol(t, annotate_props=True)
         except Exception:
             continue
         for k, lig in enumerate(t.ligands, start=1):
@@ -257,23 +281,27 @@ def build_indices_loose(strings: Iterable[str]):
                 CLASS_INV[class_key].append(smi)
     return dict(CLASS_INV), LIGDB
 
+
 # ---------- IO + parents ----------
 
-def load_strings(args) -> List[str]:
+
+def load_strings(args) -> list[str]:
     if args.input_json:
-        with open(args.input_json, "r", encoding="utf-8") as f:
+        with open(args.input_json, encoding="utf-8") as f:
             data = json.load(f)
         return [str(x) for x in data]
     else:
-        if pd is None: raise RuntimeError("pandas required for CSV input")
+        if pd is None:
+            raise RuntimeError("pandas required for CSV input")
         df = pd.read_csv(args.input_csv, usecols=[args.trex_col])
         return df[args.trex_col].astype(str).tolist()
 
+
 def find_smarts_parents(
-    strings: List[str],
-    smarts: List[str],
+    strings: list[str],
+    smarts: list[str],
     require_all: bool = False,
-) -> List[str]:
+) -> list[str]:
     """
     Parent complexes = complexes where at least one ligand's catom
     matches the given SMARTS patterns.
@@ -286,7 +314,7 @@ def find_smarts_parents(
     if not qs:
         return []
 
-    out: List[str] = []
+    out: list[str] = []
     for s in strings:
         try:
             t = parse_trex_full(s)
@@ -331,11 +359,11 @@ def find_smarts_parents(
 
 
 def find_smarts_cis_trans_parents(
-    strings: List[str],
-    smarts_A: List[str],
-    smarts_B: List[str] | None = None,
+    strings: list[str],
+    smarts_A: list[str],
+    smarts_B: list[str] | None = None,
     which: str = "trans",
-) -> List[str]:
+) -> list[str]:
     """
     Parent complexes = complexes where SMARTS-defined ligands are cis/trans
     according to T-REX trans site pairs.
@@ -356,7 +384,7 @@ def find_smarts_cis_trans_parents(
     else:
         qs_B = qs_A
 
-    out: List[str] = []
+    out: list[str] = []
 
     for s in strings:
         try:
@@ -364,8 +392,8 @@ def find_smarts_cis_trans_parents(
         except Exception:
             continue
 
-        lig_matches_A: Set[int] = set()
-        lig_matches_B: Set[int] = set()
+        lig_matches_A: set[int] = set()
+        lig_matches_B: set[int] = set()
 
         # classify ligands by catom-centered SMARTS matches
         for lig_idx_1b, lig in enumerate(t.ligands, start=1):
@@ -385,10 +413,11 @@ def find_smarts_cis_trans_parents(
             continue
 
         # ligand-level trans map and coordinating ligands
-        trans_lig_pairs: Set[Tuple[int, int]] = set()
-        coord_ligs: Set[int] = set()
+        trans_lig_pairs: set[tuple[int, int]] = set()
+        coord_ligs: set[int] = set()
         for a, b in t.pairs:
-            coord_ligs.add(a.lig); coord_ligs.add(b.lig)
+            coord_ligs.add(a.lig)
+            coord_ligs.add(b.lig)
             if a.lig != b.lig:
                 i, j = (a.lig, b.lig) if a.lig < b.lig else (b.lig, a.lig)
                 trans_lig_pairs.add((i, j))
@@ -401,8 +430,9 @@ def find_smarts_cis_trans_parents(
                 ia, ib = a.lig, b.lig
                 if ia == ib:
                     continue
-                if ((ia in lig_matches_A and ib in lig_matches_B) or
-                    (ia in lig_matches_B and ib in lig_matches_A)):
+                if (ia in lig_matches_A and ib in lig_matches_B) or (
+                    ia in lig_matches_B and ib in lig_matches_A
+                ):
                     hit_trans = True
                     break
             if hit_trans:
@@ -430,7 +460,7 @@ def find_smarts_cis_trans_parents(
     return out
 
 
-def select_parents(strings: List[str], args) -> List[str]:
+def select_parents(strings: list[str], args) -> list[str]:
     """
     Central hook: choose parent complexes given CLI args.
 
@@ -458,8 +488,7 @@ def select_parents(strings: List[str], args) -> List[str]:
     elif mode in ("smarts_trans", "smarts_cis"):
         if not args.parent_smarts_A:
             raise ValueError(
-                "--parent_smarts_A is required when "
-                "--parent_mode=smarts_trans or smarts_cis"
+                "--parent_smarts_A is required when " "--parent_mode=smarts_trans or smarts_cis"
             )
         parents = find_smarts_cis_trans_parents(
             strings,
@@ -474,18 +503,21 @@ def select_parents(strings: List[str], args) -> List[str]:
     return parents
 
 
-def canonical_parent_dedupe(parents: List[str]) -> List[str]:
+def canonical_parent_dedupe(parents: list[str]) -> list[str]:
     if canonicalize_full is None:
         return list(dict.fromkeys(parents))
-    seen = set(); uniq = []
+    seen = set()
+    uniq = []
     for s in parents:
         try:
             c = canonicalize_full(s)
         except Exception:
             c = s
         if c not in seen:
-            seen.add(c); uniq.append(s)
+            seen.add(c)
+            uniq.append(s)
     return uniq
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -547,7 +579,6 @@ def main():
     ap.add_argument("--output_dir", required=True)
     args = ap.parse_args()
 
-
     os.makedirs(args.output_dir, exist_ok=True)
     strings = load_strings(args)
     parents = select_parents(strings, args)
@@ -567,17 +598,17 @@ def main():
         json.dump(parents, f, ensure_ascii=False)
 
         meta = {
-        "mode": args.mode,
-        "parent_mode": args.parent_mode,
-        "num_classes": len(CLASS_INV),
-        "num_ligands": len(LIGDB),
-        "num_parents": len(parents),
-    }
+            "mode": args.mode,
+            "parent_mode": args.parent_mode,
+            "num_classes": len(CLASS_INV),
+            "num_ligands": len(LIGDB),
+            "num_parents": len(parents),
+        }
 
     with open(os.path.join(args.output_dir, "meta.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
     print("[ok] saved:", meta)
 
+
 if __name__ == "__main__":
     main()
-

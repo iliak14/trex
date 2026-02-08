@@ -6,7 +6,7 @@ import math
 from collections.abc import Iterable
 
 from .model import MapSite, TrexFull
-from .parse_full import parse_trex_full, pretty_trex_full  
+from .parse_full import parse_trex_full, pretty_trex_full
 
 # ------------------------ Lightweight SMILES atom tokenizer ------------------------
 # This is intentionally simple and robust to common organic/inorganic ligand SMILES.
@@ -397,7 +397,7 @@ def canonicalize_fast(t: TrexFull) -> TrexFull:
         n = len(ligands2)
         full_map = {i: i for i in range(1, n + 1)}
         full_map.update(perm)
-        ligands3 = [None] * n  
+        ligands3 = [None] * n
         for old_i in range(1, n + 1):
             ligands3[full_map[old_i] - 1] = ligands2[old_i - 1]
         pairs3, singles3 = _remap_lig_indices(pairs2, singles2, full_map)
